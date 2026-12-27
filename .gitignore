@@ -1,0 +1,7 @@
+node_modules/
+ref/
+.agents/
+.claude/
+.impeccable/
+skills-lock.json
+*.lnk

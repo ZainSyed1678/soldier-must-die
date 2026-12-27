@@ -1,0 +1,19 @@
+{
+  "name": "soldier-must-die",
+  "version": "1.0.0",
+  "private": true,
+  "description": "First-person maze horror shooter for 1-5 players, with bots.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/rules.test.js test/online.test.js"
+  },
+  "dependencies": {
+    "@fontsource/sofia-sans-extra-condensed": "^6.0.0",
+    "three": "^0.187.0",
+    "ws": "^8.23.4"
+  }
+}

@@ -1,0 +1,39 @@
+// Two ways to play the same round: inside this browser tab, or through the server.
+import { Match } from '/shared/match.js';
+import { SNAP_EVERY } from '/shared/constants.js';
+
+const NAMES = ['Rook', 'Vex', 'Moth', 'Dagger', 'Hollow', 'Crane', 'Sable', 'Tin'];
+
+export class Solo {
+  constructor({ name, bots, level, firstOut, seed }, onmsg) {
+    const names = [...NAMES].sort(() => Math.random() - 0.5);
+    this.online = false; this.delay = 0.05; this.onmsg = onmsg; this.n = 0;
+    this.match = new Match({
+      seed: seed ?? (Math.random() * 2 ** 32) >>> 0, firstOut, playOn: true,
+      roster: [{ name, bot: false }, ...Array.from({ length: bots }, (_, i) => ({ name: names[i], bot: level }))],
+    });
+  }
+  begin() { this.onmsg(this.match.intro(0)); }
+  tick(cmd) {                                      // one command in, one simulation step
+    if (cmd) this.match.input(0, [cmd]);
+    if (this.match.over) return;
+    this.match.tick();
+    if (++this.n % SNAP_EVERY === 0 || this.match.over) this.onmsg(this.match.snapshot(0));
+  }
+  close() {}
+}
+
+export class Online {
+  constructor(onmsg, onclose) {
+    this.online = true; this.delay = 0.1; this.out = []; this.rtt = 0;
+    this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    this.queue = [];
+    this.ws.onopen = () => { for (const m of this.queue) this.ws.send(m); this.queue = null; };
+    this.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.k === 'pong') this.rtt = performance.now() - m.t; else onmsg(m); };
+    this.ws.onclose = () => { clearInterval(this.pinger); if (!this.closed) onclose(); };
+    this.pinger = setInterval(() => this.send({ k: 'ping', t: performance.now() }), 2000);
+  }
+  send(m) { const s = JSON.stringify(m); if (this.queue) this.queue.push(s); else if (this.ws.readyState === 1) this.ws.send(s); }
+  tick(cmd) { if (cmd) this.out.push(cmd); if (this.out.length >= 2) { this.send({ k: 'c', c: this.out }); this.out = []; } }
+  close() { this.closed = true; clearInterval(this.pinger); this.ws.close(); }
+}
