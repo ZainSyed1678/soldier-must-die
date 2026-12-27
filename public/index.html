@@ -25,10 +25,16 @@
   <div id="say" role="status"><strong></strong><span></span></div>
   <div id="feed"></div>
   <div id="body">
-    <div id="hp"><b>100</b><span><i></i></span></div>
+    <div id="hp"><em>Health</em><span><i></i></span><b>100</b></div>
+    <div id="stam"><em>Stamina</em><span><i></i></span></div>
     <div id="loud"><span id="bars"><i></i><i></i><i></i></span><em>Silent</em></div>
   </div>
   <div id="ammo"><span id="gun">M1911</span><b id="mag">7</b><i id="res"></i></div>
+  <div id="haunt" hidden>
+    <strong>You are a ghost</strong>
+    <div data-a="mark"><kbd>Click</kbd><span>Point someone out to Hod</span><em></em></div>
+    <div data-a="steps"><kbd>E</kbd><span>Fake footsteps</span><em></em></div>
+  </div>
   <div id="spec" hidden><strong></strong><span></span></div>
 </div>
 
@@ -51,6 +57,7 @@
       <div class="row"><span id="l-bots">Opponents</span><div class="seg" id="solo-bots" role="radiogroup" aria-labelledby="l-bots" data-opts="1,2,3,4"></div></div>
       <div class="row"><span id="l-level">Skill</span><div class="seg" id="solo-level" role="radiogroup" aria-labelledby="l-level" data-opts="easy:Easy,normal:Normal,hard:Hard"></div></div>
       <div class="row"><span id="l-rule">Who wins by leaving</span><div class="seg" id="solo-rule" role="radiogroup" aria-labelledby="l-rule" data-opts="1:First one out,0:Everyone who gets out"></div></div>
+      <div class="row"><span id="l-ammo">Ammo</span><div class="seg" id="solo-ammo" role="radiogroup" aria-labelledby="l-ammo" data-opts="0:Two magazines,1:Unlimited"></div></div>
       <div class="acts"><button id="solo-go" class="main">Enter the maze</button><button data-go="menu">Back</button></div>
     </div>
   </section>
@@ -75,6 +82,7 @@
       <div class="row"><span id="l-rbots">Bots</span><div class="seg" id="room-bots" role="radiogroup" aria-labelledby="l-rbots" data-opts="0,1,2,3,4"></div></div>
       <div class="row"><span id="l-rlevel">Bot skill</span><div class="seg" id="room-level" role="radiogroup" aria-labelledby="l-rlevel" data-opts="easy:Easy,normal:Normal,hard:Hard"></div></div>
       <div class="row"><span id="l-rrule">Who wins by leaving</span><div class="seg" id="room-rule" role="radiogroup" aria-labelledby="l-rrule" data-opts="1:First one out,0:Everyone who gets out"></div></div>
+      <div class="row"><span id="l-rammo">Ammo</span><div class="seg" id="room-ammo" role="radiogroup" aria-labelledby="l-rammo" data-opts="0:Two magazines,1:Unlimited"></div></div>
       <p id="room-err" class="err" role="alert"></p>
       <div class="acts"><button id="room-go" class="main">Start the round</button><button id="room-leave">Leave room</button></div>
     </div>
@@ -85,14 +93,17 @@
       <h2>How to play</h2>
       <p>You have three minutes. Get out of the maze, or be the last soldier alive.</p>
       <ul class="how">
-        <li><b>Listen.</b> It is too dark to see anyone more than a few steps away, but running footsteps carry. Headphones help a lot.</li>
+        <li><b>Listen.</b> You can see four tiles ahead and no further, but footsteps carry. Headphones help a lot. Not every footstep has someone in it.</li>
         <li><b>Follow the bell.</b> It rings every 45 seconds from somewhere near the exit. The third ring is exactly at the exit.</li>
-        <li><b>Step on a rifle to take it.</b> Look for green light. Everyone sees you through the walls for 1.5 seconds.</li>
-        <li><b>When it comes, stop moving.</b> The crawler is blind and cannot be killed. It hears running and gunfire. Stand still and it loses you.</li>
+        <li><b>Find the rifle.</b> There is only one, lying somewhere with its flashlight on. The light shows you twice as far, and shows you to everyone else. Taking it reveals you through the walls for 1.5 seconds.</li>
+        <li><b>Count your shots.</b> One magazine loaded, one spare, no more in the maze.</li>
+        <li><b>When the crawler comes, stop moving.</b> It is blind and cannot be killed. It hears walking, running and gunfire. Stand still and it loses you.</li>
+        <li><b>The dead are not finished.</b> Get killed and you roam as a ghost. After 10 seconds you can fake footsteps, and point the living out to Hod.</li>
+        <li><b>When Hod comes, run.</b> It is faster than you, and faster still when it has just been called. Two hits, and it eats you: no ghost.</li>
       </ul>
       <dl class="keys">
-        <div><dt>W A S D</dt><dd>Run</dd></div><div><dt>Shift</dt><dd>Creep quietly</dd></div><div><dt>Mouse</dt><dd>Look and shoot</dd></div>
-        <div><dt>R</dt><dd>Reload</dd></div><div><dt>Q</dt><dd>Switch weapon</dd></div><div><dt>Esc</dt><dd>Pause</dd></div>
+        <div><dt>W A S D</dt><dd>Walk</dd></div><div><dt>Shift</dt><dd>Run, for 4.5 seconds</dd></div><div><dt>C</dt><dd>Creep quietly</dd></div><div><dt>Mouse</dt><dd>Look and shoot</dd></div>
+        <div><dt>R</dt><dd>Reload</dd></div><div><dt>Q</dt><dd>Switch weapon</dd></div><div><dt>E</dt><dd>Fake footsteps, as a ghost</dd></div><div><dt>Esc</dt><dd>Pause</dd></div>
       </dl>
       <div class="acts"><button data-go="menu">Back</button></div>
     </div>
@@ -107,7 +118,7 @@
       <label class="row"><span>Field of view</span><input type="range" id="set-fov" min="60" max="95" step="1"><output></output></label>
       <div class="row"><span id="l-q">Graphics</span><div class="seg" id="set-quality" role="radiogroup" aria-labelledby="l-q" data-opts="high:High,low:Faster"></div></div>
       <div class="row"><span id="l-cue">Show footsteps on screen</span><div class="seg" id="set-cues" role="radiogroup" aria-labelledby="l-cue" data-opts="0:Off,1:On"></div></div>
-      <p class="hint">Set brightness so the far wall is only just visible.</p>
+      <p class="hint">The maze is meant to be dark. Turn brightness up only if you cannot see the walls beside you.</p>
       <div class="acts"><button id="set-back">Back</button></div>
     </div>
   </section>

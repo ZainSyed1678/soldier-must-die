@@ -1,8 +1,8 @@
 // Menus, input and the round as one player experiences it.
 import * as THREE from 'three';
-import { TICK, EYE, SEE, CELL, N, WALL_T, REVEAL_TIME, GUNS, COLORS, ROUND_TIME, B_FIRE, B_RELOAD, B_SNEAK, B_SWAP } from '/shared/constants.js';
-import { makeMaze, rayWalls, centerOf, cellIdx, collide } from '/shared/maze.js';
-import { newBody, unpackBody, stepBody, shotDir } from '/shared/player.js';
+import { TICK, EYE, SEE, TORCH, TORCH_ANGLE, HP, CELL, WALL_T, REVEAL_TIME, GUNS, GHOST, HOD, COLORS, ROUND_TIME, B_FIRE, B_RELOAD, B_SNEAK, B_SWAP, B_RUN, B_ACT } from '/shared/constants.js';
+import { makeMaze, buildBoxes, rayWalls, centerOf, cellIdx, collide } from '/shared/maze.js';
+import { newBody, unpackBody, stepBody, stepGhost, pointedAt, paceOf, shotDir } from '/shared/player.js';
 import { View } from './view.js';
 import { Hud, mmss } from './hud.js';
 import { Solo, Online } from './net.js';
@@ -17,7 +17,7 @@ const round4 = (v) => Math.round(v * 10000) / 10000;
 const ease = (k) => k * k * (3 - 2 * k);
 
 // --- settings ---------------------------------------------------------------------------------------
-const saved = { sens: 1, vol: 0.8, bright: 1, fov: 74, quality: 'high', cues: '0', name: '', bots: '4', level: 'normal', rule: '1' };
+const saved = { sens: 1, vol: 0.8, bright: 1, fov: 74, quality: 'high', cues: '0', name: '', bots: '4', level: 'normal', rule: '1', ammo: '0' };
 try { Object.assign(saved, JSON.parse(localStorage.getItem('smd') || '{}')); } catch { /* private window */ }
 const save = () => { try { localStorage.setItem('smd', JSON.stringify(saved)); } catch { /* private window */ } };
 
@@ -58,6 +58,7 @@ function segment(id, value, onpick) {
 segment('solo-bots', saved.bots, (v) => { saved.bots = v; save(); });
 segment('solo-level', saved.level, (v) => { saved.level = v; save(); });
 segment('solo-rule', saved.rule, (v) => { saved.rule = v; save(); });
+segment('solo-ammo', saved.ammo, (v) => { saved.ammo = v; save(); });
 segment('set-quality', saved.quality, (v) => { saved.quality = v; save(); view.setQuality(v); });
 segment('set-cues', saved.cues, (v) => { saved.cues = v; save(); });
 for (const [id, key, show, apply] of [
@@ -74,7 +75,7 @@ $('pause-set').onclick = () => { back = 'pause'; go('set'); };
 // --- starting and leaving -----------------------------------------------------------------------------
 function startSolo() {
   A.unlock();
-  const s = new Solo({ name: saved.name || 'You', bots: +saved.bots, level: saved.level, firstOut: saved.rule === '1', seed: DEV.seed }, (m) => onMessage(m));
+  const s = new Solo({ name: saved.name || 'You', bots: +saved.bots, level: saved.level, firstOut: saved.rule === '1', unlimited: saved.ammo === '1', seed: DEV.seed }, (m) => onMessage(m));
   line = s; s.begin(); lock();
 }
 $('solo-go').onclick = startSolo;
@@ -110,8 +111,8 @@ function showRoom() {
     d.style.background = COLORS[i]; s.textContent = [i === 0 ? 'host' : '', i === room.you ? 'you' : '', p.inRound ? 'in the maze' : ''].filter(Boolean).join(', '); li.append(d, p.name, s); return li;
   }));
   const set = (s) => line.send({ k: 'set', set: s });
-  segment('room-bots', room.set.bots, (v) => set({ bots: +v })); segment('room-level', room.set.level, (v) => set({ level: v })); segment('room-rule', room.set.firstOut ? '1' : '0', (v) => set({ firstOut: v === '1' }));
-  for (const id of ['room-bots', 'room-level', 'room-rule']) for (const b of $(id).children) b.disabled = !host || (id === 'room-bots' && +b.dataset.v + room.people.length > 5);
+  segment('room-bots', room.set.bots, (v) => set({ bots: +v })); segment('room-level', room.set.level, (v) => set({ level: v })); segment('room-rule', room.set.firstOut ? '1' : '0', (v) => set({ firstOut: v === '1' })); segment('room-ammo', room.set.unlimited ? '1' : '0', (v) => set({ unlimited: v === '1' }));
+  for (const id of ['room-bots', 'room-level', 'room-rule', 'room-ammo']) for (const b of $(id).children) b.disabled = !host || (id === 'room-bots' && +b.dataset.v + room.people.length > 5);
   $('room-go').hidden = !host; $('room-go').disabled = room.playing;
   $('room-hint').textContent = room.playing ? 'A round is running. You are in the next one.' : host ? (local && room.lan ? `Friends on your network can use the link, or open ${room.lan.slice(7)} and type the code.` : 'Send friends the link, or give them the code.') : 'Waiting for the host to start.';
 }
@@ -160,7 +161,7 @@ $('quit').onclick = () => dropToMenu();
 canvas.addEventListener('mousedown', (e) => {
   if (!playing()) return;
   if (!document.pointerLockElement && !DEV.nolock) { lock(); return; }
-  if (e.button === 0) { input.fire = true; if (!game.alive) game.nextWatch(1); }
+  if (e.button === 0) { input.fire = true; if (!game.alive && !game.ghost) game.nextWatch(1); }
 });
 addEventListener('mouseup', (e) => { if (e.button === 0) input.fire = false; });
 addEventListener('contextmenu', (e) => e.preventDefault());
@@ -197,8 +198,10 @@ class Game {
     this.seq = 0; this.pending = []; this.acc = 0; this.clock = 0; this.off = null; this.snaps = []; this.queue = [];
     this.hp = 100; this.alive = true; this.out = false; this.deadT = 0; this.reveal = 0; this.ended = null; this.endT = 0;
     this.bodies = new Map(); this.lastShot = {}; this.seen = {}; this.watching = -1; this.wx = 0; this.wz = 0; this.wyaw = 0;
+    this.ghost = false; this.g = null; this.hod = null; this.hum = null; this.scareUntil = 0; this.calledAt = -99;
     this.mon = null; this.breath = null; this.heartT = 0; this.roll = 0; this.hintT = 0; this.monNear = 0; this.told = {};
     view.monster.onHand = (p, speed) => { if (!this.mon) return; A.play3d('slap', p.x, p.z, { vol: speed > 3 ? 0.85 : 0.5, ref: 2.6, roll: 1.2, y: 0 }); if (Math.random() < 0.7) A.play3d('drag', p.x, p.z, { vol: speed > 3 ? 0.8 : 0.6, ref: 2.6, roll: 1.2, y: 0 }); if (Math.random() < 0.2) A.play3d('scrape', p.x, p.z, { vol: 0.3, ref: 2.6, roll: 1.3, y: 0 }); };
+    view.hod.onStep = (x, z, speed) => { if (this.hod) A.play3d('hodstep', x, z, { vol: speed > 4 ? 1.5 : 1, ref: 3, roll: 1.1, y: 0, verb: 0.6 }); };
     view.onShell = (p) => A.play3d('hitmark', p.x, p.z, { vol: 0.05, rate: 2, ref: 1.5, y: 0 });
     hud.start(intro.players, this.me); hud.show(true);
     hud.say('Get out, or be the last one alive', 'The bell rings near the exit every 45 seconds.', 6);
@@ -206,11 +209,11 @@ class Game {
     view.g.w = 0; view.camera.near = 0.06; view.camera.updateProjectionMatrix();
     input.fire = false; input.swap = 0;
   }
-  dispose() { this.breath?.stop(); view.monster.onHand = null; }
+  dispose() { this.breath?.stop(); this.hum?.stop(); view.monster.onHand = view.hod.onStep = null; view.lamp.color.set(LAMP_C); }
 
   look(dx, dy) {
     this.dmx += dx; this.dmy += dy;
-    if (!this.alive) { this.wyaw -= dx * 0.0022 * saved.sens; return; }
+    if (!this.alive && !this.ghost) { this.wyaw -= dx * 0.0022 * saved.sens; return; }
     this.yaw = wrap(this.yaw - dx * 0.0022 * saved.sens); this.pitch = clamp(this.pitch - dy * 0.0022 * saved.sens, -1.5, 1.5);
   }
 
@@ -220,39 +223,40 @@ class Game {
     const sample = s.t - this.clock;                // the freshest packet has the largest offset
     if (this.off === null || Math.abs(sample - this.off) > 0.5) this.off = sample; else this.off += (sample - this.off) * (sample > this.off ? 0.3 : 0.01);
     this.snaps.push(s); if (this.snaps.length > 40) this.snaps.shift();
-    this.hp = s.hp; this.last = s;
-    if (this.alive) {
+    this.hp = s.hp; this.last = s; this.g = s.g || null;
+    if (this.alive || this.ghost) {
       const bx = this.body.x, bz = this.body.z, sp = this.body.sp;
       unpackBody(s.me, this.body);
       if (!this.placed) { this.placed = true; this.yaw = this.body.y; this.prev = { x: this.body.x, z: this.body.z }; }
       else {
         this.pending = this.pending.filter((c) => c.s > s.ack);
-        for (const c of this.pending) stepBody(this.body, c, this.maze, c.fz);
+        for (const c of this.pending) if (this.ghost) stepGhost(this.body, c, this.maze); else stepBody(this.body, c, this.maze, c.fz);
         if (!this.pending.length) this.body.sp = sp;
         const ex = bx - this.body.x, ez = bz - this.body.z;
         if (Math.hypot(ex, ez) < 2) { this.err.x += ex; this.err.z += ez; this.prev.x -= ex; this.prev.z -= ez; } else { this.err.x = this.err.z = 0; this.prev = { x: this.body.x, z: this.body.z }; }
       }
     }
     for (const e of s.ev || []) {
-      if (['hit', 'hurt', 'bell', 'end', 'monster'].includes(e.e) || e.id === this.me || e.to === this.me) this.event(e);
+      if (['hit', 'hurt', 'bell', 'end', 'monster', 'hod', 'scare'].includes(e.e) || e.id === this.me || e.to === this.me) this.event(e);
       else this.queue.push({ t: s.t, e });
     }
   }
 
   tick() {
-    if (!this.placed || !this.alive || this.ended) { this.net.tick(null); return; }
+    if (!this.placed || !(this.alive || (this.ghost && this.deadT > RISE)) || this.ended) { this.net.tick(null); return; }
     const k = (a, b) => (keys.has(a) || keys.has(b) ? 1 : 0);
     const t = this.net.online ? this.time() : this.net.match.t + TICK, fz = t < 0;
-    const sneak = keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyC');
-    const bits = (input.fire ? B_FIRE : 0) | (input.reload ? B_RELOAD : 0) | (sneak ? B_SNEAK : 0) | (input.swap > 0 ? B_SWAP : 0);
+    const sneak = keys.has('KeyC');
+    const bits = (input.fire ? B_FIRE : 0) | (input.reload ? B_RELOAD : 0) | (sneak ? B_SNEAK : 0) | (input.swap > 0 ? B_SWAP : 0) | (keys.has('ShiftLeft') || keys.has('ShiftRight') ? B_RUN : 0) | (keys.has('KeyE') ? B_ACT : 0);
     if (input.swap > 0) input.swap--;
     const c = { s: ++this.seq, mx: k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'), mz: k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown'), y: round4(this.yaw + this.ry), p: round4(clamp(this.pitch + this.rp, -1.54, 1.54)), b: bits, fz };
     this.sneak = sneak;
     this.prev.x = this.body.x; this.prev.z = this.body.z;
-    const ev = stepBody(this.body, c, this.maze, fz);
+    const winded = this.body.wd, ev = this.ghost ? (stepGhost(this.body, c, this.maze), 0) : stepBody(this.body, c, this.maze, fz);
     this.pending.push(c); if (this.pending.length > 120) this.pending.shift();
     if (ev & 1) this.fired(c);
-    if (ev & 2) A.play(this.body.sp > 2.4 ? 'step' : 'creep', this.body.sp > 2.4 ? 0.2 : 0.07, 0.95, 0, 0.16);
+    if (ev & 2) { const p = paceOf(this.body.sp); A.play(p > 1 ? 'step' : 'creep', [0, 0.07, 0.15, 0.24][p], p > 2 ? 1.04 : 0.95, 0, 0.16); }
+    if (!winded && this.body.wd) for (let i = 0; i < 4; i++) A.play('pant', 0.3 - i * 0.05, 1 - i * 0.04, 0.1 + i * 0.85);
     if (ev & 4) A.play('reload' + this.body.w, 0.5);
     if (ev & 8) A.play('dry', 0.6);
     if (ev & 16) A.play('swap', 0.5);
@@ -292,7 +296,7 @@ class Game {
     switch (e.e) {
       case 'step':
         if (e.id === me && this.alive) break;
-        A.play3d(e.s ? 'creep' : 'step', e.x, e.z, { vol: e.s ? 0.3 : 1.15, ref: 3, roll: 1.4, y: 0.1, verb: 0.3 });
+        A.play3d(e.s === 1 ? 'creep' : 'step', e.x, e.z, { vol: [0, 0.3, 0.8, 1.2][e.s], rate: e.s === 3 ? 1.05 : 0.97, ref: 3, roll: 1.4, y: 0.1, verb: 0.3 });
         if (saved.cues === '1' && this.alive) hud.arc('step', e.x, e.z, 0.8);
         break;
       case 'shot': {
@@ -312,13 +316,14 @@ class Game {
         s.reset(e.x, e.z, e.y); s.die(e.a); this.bodies.set(e.to, { x: e.x, z: e.z, yaw: e.y });
         view.spray(e.x, 1.2, e.z, Math.sin(e.a), Math.cos(e.a), 26); view.bleedOut(e.x + Math.sin(e.a) * 0.9, e.z + Math.cos(e.a) * 0.9);
         A.play3d('fall', e.x, e.z, { vol: 1.3, ref: 5, y: 0.5, verb: 0.5 }); hud.dead(e.to);
-        hud.feed(e.by >= 0 ? [this.who(e.by), ' shot ', this.who(e.to), e.h ? ' in the head' : ''] : ['The crawler took ', this.who(e.to)]);
+        hud.feed(e.by >= 0 ? [this.who(e.by), ' shot ', this.who(e.to), e.h ? ' in the head' : ''] : e.how === 'hod' ? ['Hod ate ', this.who(e.to)] : ['The crawler took ', this.who(e.to)]);
+        if (e.how === 'hod') { A.play3d('crunch', e.x, e.z, { vol: 1.5, ref: 5, y: 0.4, verb: 0.7 }); for (let i = 1; i < 7; i++) A.play3d('feed', e.x, e.z, { vol: 1.1, ref: 3, y: 0.3, delay: i * 0.5 }); this.bodies.get(e.to).eaten = this.clock + HOD.eat; }
         if (e.to === me) this.die(e);
         break;
       }
       case 'left': hud.dead(e.id); hud.feed([this.who(e.id), ' left']); this.bodies.delete(e.id); view.soldiers[e.id].root.visible = false; break;
       case 'pick':
-        view.world.takeItem(e.i); hud.feed([this.who(e.id), ' found a rifle']);
+        view.world.takeItem(e.i); hud.feed([this.who(e.id), ' found the rifle']);
         if (e.id === me) { this.reveal = REVEAL_TIME; A.play('pick', 0.8); A.play('hit', 0.25, 1.6); } else { A.play3d('pick', e.x, e.z, { vol: 0.9, ref: 4, y: 0.6 }); if (this.alive) A.play('hit', 0.14, 1.8); }
         break;
       case 'drop': view.world.addItem(e.i, e.x, e.z, e.rot); break;
@@ -336,6 +341,24 @@ class Game {
           if (this.alive) hud.say('Something is crawling in the maze', 'It is blind. Stand still and it loses you.', 6);
         }, this.clock - (this.bellAt ?? -9) < 1 ? 4600 : 250);
         break;
+      case 'hod': {                                  // a ghost has called it
+        const mine = e.to === me && this.alive; this.calledAt = this.clock;
+        A.play3d('hodcall', e.x, e.z, { vol: 2, ref: 9, roll: 0.8, y: 2, verb: 1.1, muffle: false });
+        if (mine) { hud.say('A ghost has pointed you out', 'Hod knows where you are. Run.', 4); A.play('whisper', 0.9); }
+        else if (e.by === me) hud.say(`Hod is after ${this.players[e.to].name}`, '', 3);
+        else if (e.first && this.alive) hud.say('Something answered the dead', 'Hod is in the maze. Watch for its light.', 5);
+        break;
+      }
+      case 'raise': A.play3d('windup', e.x, e.z, { vol: 1.3, rate: 1.5, ref: 4, y: 2 }); break;
+      case 'claw': view.hod.strike(); A.play3d('swipe', e.x, e.z, { vol: 1.5, ref: 4, y: 1.4 }); if (e.hit) A.play3d('rip', e.x, e.z, { vol: 1.5, ref: 4, y: 1.2, delay: 0.05 }); break;
+      case 'scare':
+        if (!this.alive) break;
+        if (e.v === 2) {                             // somebody right behind you, except there is not
+          const y = this.yaw, bx = Math.sin(y), bz = Math.cos(y);
+          for (let i = 0; i < 6; i++) A.play3d('step', this.ex + bx * (5.2 - i * 0.85), this.ez + bz * (5.2 - i * 0.85), { vol: 1 + i * 0.1, ref: 3, roll: 1.4, y: 0.1, muffle: false, delay: i * 0.27, rate: 1.05 });
+          A.play3d('whisper', this.ex + bx * 0.6, this.ez + bz * 0.6, { vol: 0.9, ref: 1.4, y: 1.6, muffle: false, delay: 1.7 });
+        } else { view.scare(e.v); view.shake = 1; view.u.fear.value = 1; A.play('stinger', 1.1); this.heartT = 0.5; this.scareUntil = this.clock + 5; }
+        break;
       case 'growl': A.play3d('growl', e.x, e.z, { vol: 1.5, ref: 5, y: 0.7, verb: 0.6 }); break;
       case 'sniff': A.play3d('sniff', e.x, e.z, { vol: 1.1, ref: 3, y: 0.7 }); break;
       case 'windup': A.play3d('windup', e.x, e.z, { vol: 1.6, ref: 4, y: 0.8 }); break;
@@ -349,11 +372,11 @@ class Game {
   }
 
   die(e) {
-    this.alive = false; this.deadT = 0; this.killer = e; this.cam0 = { x: this.ex, z: this.ez };
+    this.alive = false; this.deadT = 0; this.killer = e; this.ghost = e.how !== 'hod'; this.pending = []; view.scareT = 9;
     view.u.hurt.value = 1; view.u.dead.value = 1; A.play('hurt', 1, 0.7);
-    const by = e.by >= 0 ? `${this.players[e.by].name} killed you` : 'The crawler got you';
+    const by = e.by >= 0 ? `${this.players[e.by].name} killed you` : this.ghost ? 'The crawler got you' : 'Hod ate you', again = this.net.online ? '' : ' Space to try again.';
     hud.say('', '', 0.01);
-    hud.watch(by, this.net.online ? 'Click to watch someone else.' : 'Space to try again. Click to watch the rest.');
+    hud.watch(by, this.ghost ? 'You are not finished here.' + again : 'There is nothing left to haunt the maze.' + again);
   }
   nextWatch(d) { const l = (this.last?.pl || []).map((p) => p[0]).sort(); if (!l.length) return; if (this.watching < 0 && this.deadT < 1) return; this.watching = l[(l.indexOf(this.watching) + d + l.length) % l.length]; }
 
@@ -364,7 +387,7 @@ class Game {
     const won = e.winners.includes(this.me);
     const c = view.camera; this.from = { p: c.position.clone(), q: c.quaternion.clone(), fov: c.fov };
     if (document.pointerLockElement) document.exitPointerLock();
-    A.play(won ? 'dawn' : 'hit', won ? 0.7 : 0.8); this.breath?.stop(); this.breath = null;
+    A.play(won ? 'dawn' : 'hit', won ? 0.7 : 0.8); this.breath?.stop(); this.breath = null; this.hum?.stop(); this.hum = null; hud.haunt(null); view.setTorch(null); view.lamp.color.set(LAMP_C); view.scareT = 9;
     drone?.fade(0.02, 1); bed?.fade(0.12, 1.5);
     view.world.drawTrails(e);
     setTimeout(() => { if (game === this) { hud.show(false); fillResults(e, this); go('end'); } }, 1500);
@@ -379,9 +402,8 @@ class Game {
       const p = a.pl.find((r) => r[0] === q[0]) || q;
       out.set(q[0], { id: q[0], x: L(p[1], q[1]), z: L(p[2], q[2]), yaw: p[3] + wrap(q[3] - p[3]) * k, pitch: L(p[4], q[4]), w: q[5], flags: q[6], sp: q[7], hp: q[8] });
     }
-    let mon = null;
-    if (b.mon) { const p = a.mon || b.mon; mon = { x: L(p[0], b.mon[0]), z: L(p[1], b.mon[1]), yaw: p[2] + wrap(b.mon[2] - p[2]) * k, state: b.mon[3], speed: b.mon[4] }; }
-    return { pl: out, mon };
+    const beast = (p, q) => (q ? { x: L((p || q)[0], q[0]), z: L((p || q)[1], q[1]), yaw: (p || q)[2] + wrap(q[2] - (p || q)[2]) * k, state: q[3], speed: q[4] } : null);
+    return { pl: out, mon: beast(a.mon, b.mon), hod: beast(a.hod, b.hod), gh: b.gh || [] };
   }
 
   update(dt) {
@@ -391,25 +413,29 @@ class Game {
     const b = this.body, k = clamp(this.acc / TICK, 0, 1);
     const f = Math.exp(-dt * 14); this.err.x *= f; this.err.z *= f;
     this.rp = damp(this.rp, 0, 7.5, dt); this.ry = damp(this.ry, 0, 7.5, dt);
-    if (this.alive) { this.ex = this.prev.x + (b.x - this.prev.x) * k + this.err.x; this.ez = this.prev.z + (b.z - this.prev.z) * k + this.err.z; }
+    if (this.alive || this.ghost) { this.ex = this.prev.x + (b.x - this.prev.x) * k + this.err.x; this.ez = this.prev.z + (b.z - this.prev.z) * k + this.err.z; }
     this.renderT = this.time() - this.net.delay;
     while (this.queue.length && (this.queue[0].t <= this.renderT || this.ended)) this.event(this.queue.shift().e);
 
     // --- everyone else
-    const { pl, mon } = this.sample(this.renderT);
+    const { pl, mon, hod, gh } = this.sample(this.renderT), haunting = this.ghost && this.deadT > RISE && !this.ended;
     for (let i = 0; i < this.players.length; i++) {
       const s = view.soldiers[i], corpse = this.bodies.get(i), p = pl.get(i);
       if (corpse) {
-        if (i === this.me && this.watching < 0 && !this.ended) { s.root.visible = false; continue; }
-        s.root.visible = true; s.ghost.visible = false; s.update(dt, { x: corpse.x, z: corpse.z, yaw: corpse.yaw, pitch: 0, w: 0, flash: 0 }); continue;
+        if ((i === this.me && this.watching < 0 && !haunting && !this.ended) || this.clock > (corpse.eaten || Infinity)) { s.root.visible = false; continue; }
+        s.root.visible = true; s.ghost.visible = false; s.health(0); s.update(dt, { x: corpse.x, z: corpse.z, yaw: corpse.yaw, pitch: 0, w: 0, flash: 0 }); continue;
       }
       if (!p || this.endT > 1.2) { s.root.visible = false; this.seen[i] = false; continue; }
       if (!this.seen[i]) { s.reset(p.x, p.z, p.yaw); this.seen[i] = true; }
-      const d = Math.hypot(p.x - view.camera.position.x, p.z - view.camera.position.z), reveal = p.flags & 1;
-      s.root.visible = d < SEE + 1.6 || reveal > 0 || this.clock - (this.lastShot[i] ?? -9) < 0.12;
+      const dx = p.x - view.camera.position.x, dz = p.z - view.camera.position.z, d = Math.hypot(dx, dz), sensed = haunting && d < GHOST.reach, reveal = p.flags & 1 || sensed;
+      const inBeam = this.alive && b.w && d < TORCH && Math.abs(wrap(Math.atan2(-dx, -dz) - this.yaw)) < TORCH_ANGLE;
+      s.root.visible = d < SEE + 0.4 || reveal > 0 || inBeam || this.clock - (this.lastShot[i] ?? -9) < 0.12;
+      s.health(p.hp / HP, inBeam || sensed || !(this.alive || this.ghost) ? 1 : clamp((SEE - d) / 2.5, 0, 1));
       this.flash = this.flash || {}; this.flash[i] = damp(this.flash[i] || 0, reveal ? 1 : 0, reveal ? 30 : 7, dt);
-      if (s.root.visible) s.update(dt, { x: p.x, z: p.z, yaw: p.yaw, pitch: p.pitch, w: p.w, reload: p.flags & 2, flash: this.flash[i] > 0.02 ? this.flash[i] * (0.8 + 0.2 * Math.sin(this.clock * 30)) : 0 });
+      if (s.root.visible) s.update(dt, { x: p.x, z: p.z, yaw: p.yaw, pitch: p.pitch, w: p.w, reload: p.flags & 2, flash: this.flash[i] > 0.02 ? this.flash[i] * (sensed && !(p.flags & 1) ? 0.4 : 0.8 + 0.2 * Math.sin(this.clock * 30)) : 0 });
     }
+    view.wisps.forEach((w, i) => { const q = gh.find((r) => r[0] === i); w.visible = !!q && !this.ended; if (q) { w.position.set(q[1], 1.35 + Math.sin(this.clock * 1.6 + i) * 0.08, q[2]); w.scale.set(0.8, 1.9, 1); } });
+    this.placeTorch(pl);
 
     // --- the crawler
     const m = view.monster; this.mon = this.endT > 1.2 ? null : mon;
@@ -424,8 +450,22 @@ class Game {
       this.breath?.set(mon.x, mon.z, mon.state === 'hunt' || mon.state === 'windup' ? 1.5 : 1, mon.state === 'hunt' ? 1.35 : 1);
       if (d < 7 && !this.told.still && this.alive && b.sp > 2.4 && this.clock - (this.toldAt || -99) > 12) { this.toldAt = this.clock; this.told.n = (this.told.n || 0) + 1; if (this.told.n >= 2) this.told.still = true; hud.say('It hears you', 'Stop moving.', 2.2); }
     } else { this.breath?.stop(); this.breath = null; m.fresh = true; this.hush = false; }
+
+    // --- Hod
+    const H = view.hod; this.hod = this.endT > 1.2 ? null : hod;
+    H.group.visible = !!this.hod;
+    if (this.hod) {
+      H.update(dt, hod.x, hod.z, hod.yaw, hod.state, hod.speed); H.light(view.eye.position);
+      view.eye.intensity = 0.9 + Math.sin(this.clock * 27) * 0.12;
+      const d = Math.hypot(hod.x - this.ex, hod.z - this.ez);
+      if (this.alive) fear = Math.max(fear, clamp((9 - d) / 7, 0, 1));
+      // The ground shakes once per call, for whoever is near it as it rises or during its rush.
+      if (this.alive && d < HOD.shake && this.clock - (this.calledAt ?? -99) < HOD.rise + HOD.boostFor) { this.calledAt = -99; view.rumble = 1; A.play('hit', 0.45, 0.8); }
+      if (!this.hum && A.ready()) this.hum = new A.Loop3d('hodhum', 1.1, 2.4, 1.2);
+      this.hum?.set(hod.x, hod.z, hod.state === 'hunt' || hod.state === 'windup' ? 1.5 : 0.8, hod.state === 'hunt' ? 1.25 : 1);
+    } else { view.eye.intensity = 0; this.hum?.stop(); this.hum = null; }
     view.u.fear.value = damp(view.u.fear.value, fear, 4, dt);
-    const alarm = this.alive ? Math.max(fear, this.hp <= 35 ? 0.35 : 0) : 0;
+    const alarm = this.alive ? Math.max(fear, this.hp <= 35 ? 0.35 : 0, clamp(((this.scareUntil || 0) - this.clock) / 5, 0, 1)) : 0;
     if (alarm > 0.05) { this.heartT -= dt; if (this.heartT <= 0) { this.heartT = 1.15 - alarm * 0.72; A.play('heart', 0.25 + alarm * 0.75); } }
 
     this.reveal = Math.max(0, this.reveal - dt);
@@ -437,7 +477,30 @@ class Game {
     const g = GUNS[b.w];
     view.updateGun(dt, { show: this.alive && !this.ended, w: b.w, speed: this.alive ? b.sp || 0 : 0, reload: b.rl > 0 ? 1 - b.rl / g.reload : 0, dmx: this.dmx / Math.max(dt, 0.004) * 0.016, dmy: this.dmy / Math.max(dt, 0.004) * 0.016, sneak: this.sneak, hush: this.hush, empty: (b.w ? b.m1 : b.m0) === 0 });
     this.dmx = this.dmy = 0;
+    if (haunting) {
+      hud.watch('', ''); const near = pointedAt({ x: this.ex, z: this.ez, y: this.yaw }, [...pl.values()]);
+      hud.haunt(this.g || [GHOST.wait, 0, 0], near && this.players[near.id].name);
+    }
     if (!this.ended) hud.update(dt, { t: this.time(), body: b, hp: this.hp, x: this.lx, z: this.lz, yaw: this.lyaw, watching: !this.alive, reveal: this.alive ? this.reveal : 0, spread: Math.min(g.maxSpread, g.spread + g.bloom * Math.max(0, b.sh) + (b.sp > 1 ? 0.006 : 0)) });
+  }
+
+  // One rifle, one flashlight: mine, somebody else's, or shining along the floor where it lies.
+  placeTorch(pl) {
+    if (this.ended) return;
+    const b = this.body, c = view.camera;
+    if (this.alive && b.w) {
+      const d = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion), o = new THREE.Vector3(-0.12, -0.12, -0.1).applyQuaternion(c.quaternion);
+      view.setTorch({ x: c.position.x + o.x, y: c.position.y + o.y, z: c.position.z + o.z, dx: d.x, dy: d.y, dz: d.z, mine: true }, 1 - view.g.hush * 0.2);
+      return;
+    }
+    for (const p of pl.values()) if (p.w) {
+      const x = -Math.sin(p.yaw) * Math.cos(p.pitch), z = -Math.cos(p.yaw) * Math.cos(p.pitch);
+      view.setTorch({ x: p.x + x * 0.62, y: 1.4 + Math.sin(p.pitch) * 0.5, z: p.z + z * 0.62, dx: x, dy: Math.sin(p.pitch), dz: z }); return;
+    }
+    const it = view.world.items.find(Boolean);
+    if (!it) { view.setTorch(null); return; }
+    const x = -Math.sin(it.rotation.y), z = -Math.cos(it.rotation.y);
+    view.setTorch({ x: it.position.x + x * 0.3, y: 0.09, z: it.position.z + z * 0.3, dx: x, dy: 0.1, dz: z }, 0.7);
   }
 
   liveCamera(dt, pl) {
@@ -452,6 +515,13 @@ class Game {
     }
     this.deadT += dt;
     view.u.dead.value = damp(view.u.dead.value, this.watching >= 0 ? 0 : 1, 3, dt);
+    if (this.ghost && this.deadT > RISE) {           // up out of the body
+      const k = ease(clamp((this.deadT - RISE) / 1.1, 0, 1));
+      this.roll = damp(this.roll, Math.sin(this.clock * 0.8) * 0.025, 3, dt); this.lx = this.ex; this.lz = this.ez; this.lyaw = this.yaw;
+      view.setCamera(this.ex, EYE - 1.4 * (1 - k) + 0.12 * k + Math.sin(this.clock * 1.4) * 0.05, this.ez, this.yaw, this.pitch, this.roll + (1 - k) * 1.15, vfov(saved.fov));
+      view.lamp.color.set(0x7fc0e8); this.placeLamp(this.ex, 1.7, this.ez, 0.8);
+      return;
+    }
     if (this.deadT > 2.6 && (this.watching < 0 || !pl.has(this.watching))) { const first = [...pl.keys()][0]; if (first !== undefined) { if (this.watching < 0) this.wyaw = 0; this.watching = first; } }
     const p = pl.get(this.watching);
     if (!p) {                                        // face down on the tiles
@@ -482,7 +552,7 @@ class Game {
     this.lx = this.ex; this.lz = this.ez; this.lyaw = this.lyaw || 0;
   }
 }
-const LAMP = 2.4;
+const LAMP = 1.5, LAMP_C = 0xb9cbe4, RISE = 1.8;       // seconds on the floor before the ghost gets up
 const vfov = (h) => { const a = Math.max(1.2, innerWidth / innerHeight); return THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(h) / 2) * Math.min(1, 1.78 / a))); };
 
 // --- results ----------------------------------------------------------------------------------------------
@@ -496,14 +566,14 @@ function fillResults(e, g) {
   sub.textContent = won ? (e.reason === 'last' ? `Nobody else is breathing. ${kills(mine.kills)}.` : `Out with ${mmss(ROUND_TIME - e.t)} left and ${kills(mine.kills)}.`)
     : e.reason === 'escape' ? `${w.name} found the way out.` : e.reason === 'last' ? `${w.name} was the last one standing.`
       : e.reason === 'time' ? 'Nobody made it out. The maze keeps everyone still inside.' : e.reason === 'bots' ? 'The bots are still hunting each other in there.' : 'Nobody is left.';
-  const fate = (p) => { const k = e.kills.find((x) => x.to === p.id); return p.out ? `Got out, ${mmss(ROUND_TIME - p.t)} left` : p.how === 'left' ? 'Left the round' : k ? (k.by >= 0 ? `Shot by ${P(k.by) === 'You' ? 'you' : P(k.by)}` : 'Taken by the crawler') : e.winners.includes(p.id) ? 'Survived' : e.reason === 'time' ? 'Never got out' : 'Still inside'; };
+  const fate = (p) => { const k = e.kills.find((x) => x.to === p.id); return p.out ? `Got out, ${mmss(ROUND_TIME - p.t)} left` : p.how === 'left' ? 'Left the round' : k ? (k.by >= 0 ? `Shot by ${P(k.by) === 'You' ? 'you' : P(k.by)}` : k.how === 'hod' ? 'Eaten by Hod' : 'Taken by the crawler') : e.winners.includes(p.id) ? 'Survived' : e.reason === 'time' ? 'Never got out' : 'Still inside'; };
   const rank = (p) => (e.winners.includes(p.id) ? 0 : p.alive ? 1 : 2) * 1000 - p.t;
   $('end-table').tBodies[0].replaceChildren(...[...e.players].sort((a, b) => rank(a) - rank(b)).map((p) => {
     const tr = document.createElement('tr'); if (e.winners.includes(p.id)) tr.className = 'win';
     const n = document.createElement('td'), d = document.createElement('i'), f = document.createElement('td'), k = document.createElement('td');
     d.style.background = COLORS[p.id]; n.append(d, P(p.id)); f.textContent = fate(p); k.textContent = kills(p.kills); tr.append(n, f, k); return tr;
   }));
-  $('end-key').textContent = `Lines show where everyone went. Crosses are deaths, white rings are the bells${e.monster ? ', and the dashed black line is the crawler' : ''}.`;
+  $('end-key').textContent = `Lines show where everyone went. Crosses are deaths, white rings are the bells${e.monster ? ', the dashed black line is the crawler' : ''}${e.hod ? ', the dashed white line is Hod' : ''}.`;
   endButtons(); endShown = performance.now();
 }
 let endShown = 0;
@@ -518,17 +588,23 @@ $('end-menu').onclick = () => { if (line?.online && room) { game?.dispose(); gam
 let menu = null, titleTex = null;
 function buildMenuScene() {
   hud.show(false);
-  const maze = makeMaze(20261), open = (c, d) => !((maze.walls[c] >> d) & 1);
-  view.setMaze(maze); A.setMaze(maze);
-  let spot = null;                                  // three cells in a row with an unbroken wall to paint on
-  for (let z = 1; z < N - 1 && !spot; z++) for (let x = 1; x < N - 3 && !spot; x++) { const c = [0, 1, 2].map((i) => cellIdx(x + i, z)); if (c.every((k) => !open(k, 0) && !open(k, 2)) && open(c[0], 1) && open(c[1], 1)) spot = centerOf(c[0]); }
+  const maze = makeMaze(20261), W = maze.walls, X = 4, Z = 8, L = 7;
+  for (let z = 0; z < 2; z++) for (let x = 0; x < L; x++) {   // knock two corridors into one: these are too tight to stand back and read a wall
+    const c = cellIdx(X + x, Z + z); W[c] = (z ? 4 : 1) | (x ? 0 : 8) | (x < L - 1 ? 0 : 2);
+    const wall = (n, bit, on) => { if (on) W[n] |= bit; else W[n] &= ~bit; };
+    wall(cellIdx(X + x, z ? Z + 2 : Z - 1), z ? 1 : 4, true); if (!x) wall(c - 1, 2, true); if (x === L - 1) wall(c + 1, 8, true);
+  }
+  buildBoxes(maze); maze.items = [];
+  view.setMaze(maze); A.setMaze(maze); view.lamp.color.set(LAMP_C);
+  const spot = centerOf(cellIdx(X, Z));             // the first tile along an unbroken wall to paint on
   if (!titleTex) titleTex = paintedText([{ text: 'SOLDIER', x: 40, y: 400, size: 460 }, { text: 'MUST DIE', x: 40, y: 790, size: 460 }], 1536, 1024);
   const w = 2.85, t = new THREE.Mesh(new THREE.PlaneGeometry(w, (w * 1024) / 1536), new THREE.MeshStandardMaterial({ map: titleTex, transparent: true, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -2 }));
   t.position.set(spot.x + 0.78, 1.98, spot.z - CELL / 2 + WALL_T / 2 + 0.008); view.world.group.add(t);
-  menu = { x: spot.x + 1.45, z: spot.z, t: 0, px: 0, py: 0, mx: spot.x + 7, mdir: -1, mt: 4, state: 'wander' };
+  menu = { x: spot.x + 1.45, z: spot.z + WALK_BACK, t: 0, px: 0, py: 0, mx: spot.x + 7, mdir: -1, mt: 4, state: 'wander' };
   view.monster.group.visible = true; view.monster.onHand = null; view.u.dark.value = 0.5;
   drone?.fade(0.14, 1); bed?.fade(0.2, 1);
 }
+const WALK_BACK = 0.9;                               // where the middle of the old, wider corridor was
 addEventListener('pointermove', (e) => { if (menu) { menu.px = e.clientX / innerWidth - 0.5; menu.py = e.clientY / innerHeight - 0.5; } });
 function updateMenu(dt) {
   const m = menu; m.t += dt; m.mt -= dt;

@@ -86,6 +86,21 @@ export function build() {
   b.crunch = [norm(mix(thump(0.35, 190, 46, 0.07), gain(band(noise(0.3, 0.001, 0.06), 250, 2000), 1.7), at(gain(band(noise(0.2, 0.001, 0.02), 1500, 6000), 0.8), 0.02), at(gain(thump(0.3, 110, 40, 0.06), 0.7), 0.3)))];
   b.feed = many(2, () => mix(gain(band(noise(0.3, 0.05, 0.06), 300, 1900), 1.3), at(gain(reson(noise(0.2, 0.02, 0.04), (t) => 500 + t * 2400, 5, 3), 0.7), 0.12)));
 
+  // Hod: a dry electric throat, spikes on tile, long fingers through the air.
+  b.hodcall = [norm(mix(
+    voice(2.6, (t) => 520 - 330 * Math.min(1, t / 0.7) + Math.sin(t * 61) * 40, (t) => Math.min(1, t / 0.03) * Math.exp(-t / 0.75), 0.5, [[1450, 6, 3], [2900, 9, 2.2], [4300, 10, 1.2]]),
+    gain(voice(2.6, (t) => 38 + Math.sin(t * 9) * 5, (t) => Math.min(1, t / 0.15) * Math.min(1, (2.6 - t) / 1.2), 0.4, [[210, 4, 4], [520, 5, 2]]), 1.1), gain(thump(1.4, 70, 27, 0.5, 0.2), 1.1)), 0.95)];
+  b.hodstep = many(4, () => mix(click(2300 + R() * 700, 0.02, 11), at(gain(click(5100, 0.008), 0.35), 0.01), gain(thump(0.09, 190, 90, 0.014), 0.55)));
+  b.hodhum = [norm(loop(make(4.4, (d, n) => { let k = 0; for (let i = 0; i < n; i++) { const t = i / SR; if (R() < 0.0011) k = 1; k *= 0.9965; d[i] = (Math.sin(TAU * 58 * t) * 0.5 + Math.sin(TAU * 116.4 * t) * 0.3 + Math.sin(TAU * 1743 * t) * 0.05) * (0.7 + 0.3 * Math.sin(t * 5.7)) + (R() * 2 - 1) * k * 0.5; } }), 0.4), 0.7)];
+  b.swipe = many(2, () => reson(noise(0.3, 0.1, 0.05), (t) => 900 + 3800 * Math.sin(Math.min(1, t / 0.24) * Math.PI), 1.6, 3));
+  b.rip = [norm(mix(gain(band(noise(0.4, 0.002, 0.07), 400, 3600), 1.6), thump(0.24, 180, 60, 0.05), at(gain(band(noise(0.25, 0.01, 0.05), 1200, 6000), 0.7), 0.05)))];
+  // A jumpscare: every string on the instrument at once, and somebody screaming behind it.
+  b.stinger = [norm(drive(mix(
+    make(1.5, (d, n) => { const F = [311, 329.6, 349.2, 622, 659, 1244, 1396, 2093]; for (let i = 0; i < n; i++) { const t = i / SR, e = Math.min(1, t / 0.004) * Math.exp(-t / 0.42); let v = 0; for (const f of F) v += ((f * (1 + Math.sin(t * 41 + f) * 0.006) * t) % 1) * 2 - 1; d[i] = (v / F.length) * e * 1.7; } }),
+    gain(voice(1.4, (t) => 640 + Math.sin(t * 47) * 90 - t * 190, (t) => Math.min(1, t / 0.01) * Math.exp(-t / 0.36), 0.45, [[1100, 5, 3], [2500, 7, 2.4], [3900, 9, 1.2]]), 0.8), gain(thump(0.9, 120, 33, 0.24, 0.08), 1.6)), 1.8), 0.98)];
+  b.pant = many(2, () => gain(reson(make(0.62, (d, n) => { for (let k = 0; k < n; k++) d[k] = (R() * 2 - 1) * (k / n < 0.4 ? Math.sin((k / n / 0.4) * Math.PI) * 0.55 : Math.sin(((k / n - 0.4) / 0.6) * Math.PI)); }), (t) => (t < 0.25 ? 1500 : 900), 1.4, 2), 1));
+  b.whisper = many(2, () => { const s = make(1.9, (d, n) => { for (let k = 0; k < n; k++) { const t = k / SR; d[k] = (R() * 2 - 1) * Math.max(0, Math.sin(t * 17 + Math.sin(t * 5.1) * 2.4)) * Math.sin((k / n) * Math.PI); } }); return mix(reson(s, (t) => 1500 + Math.sin(t * 9) * 600, 5, 2.4), reson(s, (t) => 3400 + Math.sin(t * 13) * 700, 7, 1.4)); });
+
   b.heart = [norm(mix(thump(0.3, 74, 42, 0.055), at(gain(thump(0.3, 66, 38, 0.06), 0.72), 0.2)))];
   b.wind = [norm(loop(make(11, (d, n) => {
     let a = 0, l = 0, g = 0; for (let i = 0; i < n; i++) { const t = i / SR; a += (R() * 2 - 1 - a) * 0.02; const w = 0.5 + 0.5 * Math.sin(t * 0.57) * Math.sin(t * 1.31 + 1); l += (a - l) * (0.05 + w * 0.13); g += ((R() * 2 - 1) - g) * 0.4; d[i] = l * (0.45 + w) * 3 + g * w * w * 0.05; }

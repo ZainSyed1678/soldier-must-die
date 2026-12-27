@@ -1,4 +1,4 @@
-// Builds the maze you walk through: walls, paving, overgrowth, night sky, exit gate and rifles.
+// Builds the maze you walk through: walls, paving, overgrowth, night sky, exit gate and the rifle.
 import * as THREE from 'three';
 import { N, CELL, SIZE, WALL_H, WALL_T, COLORS } from '/shared/constants.js';
 import { rng, DX, DZ } from '/shared/maze.js';
@@ -11,7 +11,8 @@ export function warmTextures() {
   return tex;
 }
 
-const NIGHT = { fog: new THREE.Color(0x04060a), dens: 0.088, moon: new THREE.Color(0x7f9cc8), moonI: 0.62, skyC: new THREE.Color(0x2a3a55), gndC: new THREE.Color(0x0c0e10), hemi: 0.1, top: new THREE.Color(0x02040a), low: new THREE.Color(0x0a1420) };
+// Next to no moon: beyond the four tiles your own eyes manage, only lamps and gunfire show anything.
+const NIGHT = { fog: new THREE.Color(0x010204), dens: 0.055, moon: new THREE.Color(0x7f9cc8), moonI: 0.012, skyC: new THREE.Color(0x2a3a55), gndC: new THREE.Color(0x0c0e10), hemi: 0.004, top: new THREE.Color(0x010204), low: new THREE.Color(0x020306), stars: 0.16 };
 const DAWN = { fog: new THREE.Color(0x9fb0b8), dens: 0.0008, moon: new THREE.Color(0xffdcb0), moonI: 4.2, skyC: new THREE.Color(0xb9d0e4), gndC: new THREE.Color(0x6a6250), hemi: 2.3, top: new THREE.Color(0x7fa0c0), low: new THREE.Color(0xe8d2b8) };
 
 export class World {
@@ -49,7 +50,7 @@ export class World {
   makeSky() {
     const m = this.keep(new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { top: { value: NIGHT.top.clone() }, low: { value: NIGHT.low.clone() }, stars: { value: 1 }, moonDir: { value: new THREE.Vector3(-30, 38, -21).normalize() } },
+      uniforms: { top: { value: NIGHT.top.clone() }, low: { value: NIGHT.low.clone() }, stars: { value: NIGHT.stars }, moonDir: { value: new THREE.Vector3(-30, 38, -21).normalize() } },
       vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.99999; }',
       fragmentShader: `uniform vec3 top, low, moonDir; uniform float stars; varying vec3 d;
         float h(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -74,6 +75,8 @@ export class World {
       idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
     };
     this.maze.boxes.forEach(([x0, z0, x1, z1], k) => {
+      // Ends sit flush with the face of the wall they meet. A hair shorter, and the two stop flickering.
+      if (x1 - x0 > z1 - z0) { x0 += 0.003; x1 -= 0.003; } else { z0 += 0.003; z1 -= 0.003; }
       const o = (k * 0.37) % 1, u = (v) => v / 6.4 + o;
       quad([x0, z1], [x1, z1], 0, H, [0, 1], u(x0), u(x1));
       quad([x1, z0], [x0, z0], 0, H, [0, -1], u(-x1), u(-x0));
@@ -173,9 +176,9 @@ export class World {
     k.fillStyle = '#b9bdb8'; k.fillRect(0, 0, 128, 512); k.fillStyle = '#2f6fa3'; k.fillRect(0, 120, 128, 90); k.fillRect(0, 330, 128, 60);
     for (let i = 0; i < 420; i++) { k.fillStyle = `rgba(${70 + r() * 50},${70 + r() * 50},${64 + r() * 40},${r() * 0.75})`; k.fillRect(r() * 128, r() * 512, 2 + r() * 20, 2 + r() * 16); }
     const t = this.keep(new THREE.CanvasTexture(c)); t.colorSpace = THREE.SRGBColorSpace;
-    const pm = this.keep(new THREE.MeshStandardMaterial({ map: t, roughness: 0.85, emissive: 0x9fc4e0, emissiveMap: t, emissiveIntensity: 0.035 })), pg = this.keep(new THREE.BoxGeometry(0.62, WALL_H + 0.55, 0.62));
+    const pm = this.keep(new THREE.MeshStandardMaterial({ map: t, roughness: 0.85, emissive: 0x9fc4e0, emissiveMap: t, emissiveIntensity: 0.035 })), pg = this.keep(new THREE.BoxGeometry(0.44, WALL_H + 0.55, 0.44));
     for (const s of [1, -1]) {
-      const p = new THREE.Mesh(pg, pm); p.position.set(exit.x + dz * s * (CELL / 2 - 0.1), (WALL_H + 0.55) / 2, exit.z + dx * s * (CELL / 2 - 0.1)); p.castShadow = p.receiveShadow = true; g.add(p);
+      const p = new THREE.Mesh(pg, pm); p.position.set(exit.x + dz * s * (CELL / 2), (WALL_H + 0.55) / 2, exit.z + dx * s * (CELL / 2)); p.castShadow = p.receiveShadow = true; g.add(p);
     }
     const haze = this.keep(new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { k: { value: 1 }, t: { value: 0 } },
@@ -214,7 +217,7 @@ export class World {
     this.moon.color.lerpColors(NIGHT.moon, DAWN.moon, k); this.moon.intensity = L(NIGHT.moonI, DAWN.moonI);
     this.hemi.color.lerpColors(NIGHT.skyC, DAWN.skyC, k); this.hemi.groundColor.lerpColors(NIGHT.gndC, DAWN.gndC, k); this.hemi.intensity = L(NIGHT.hemi, DAWN.hemi);
     const u = this.sky.material.uniforms;
-    u.top.value.lerpColors(NIGHT.top, DAWN.top, k); u.low.value.lerpColors(NIGHT.low, DAWN.low, k); u.stars.value = 1 - k;
+    u.top.value.lerpColors(NIGHT.top, DAWN.top, k); u.low.value.lerpColors(NIGHT.low, DAWN.low, k); u.stars.value = NIGHT.stars * (1 - k);
     this.haze.uniforms.k.value = 1 - k; this.spill.opacity = 0.75 * (1 - k);
   }
 
@@ -240,12 +243,13 @@ export class World {
       m.renderOrder = 30 + this.trails.length; m.frustumCulled = false;
       g.add(m); this.trails.push({ geo, count: idx.length });
     };
-    if (end.monster) add(end.monster, 0x14100f, 3.4, 0.3, true);
-    end.players.forEach((p) => add(p.trail, COLORS[p.id], 3.5 + p.id * 0.02, 0.17));
+    if (end.monster) add(end.monster, 0x14100f, 3.4, 0.2, true);
+    if (end.hod) add(end.hod, 0xf4fbff, 3.42, 0.2, true);
+    end.players.forEach((p) => add(p.trail, COLORS[p.id], 3.5 + p.id * 0.02, 0.1));
     const mark = (x, z, geo, color, s = 1) => { const m = new THREE.Mesh(this.keep(geo), this.keep(new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, fog: false, transparent: true, depthTest: false }))); m.rotation.x = -Math.PI / 2; m.position.set(x, 3.7, z); m.scale.setScalar(s); m.renderOrder = 50; g.add(m); return m; };
-    for (const k of end.kills) for (const a of [0.785, -0.785]) { const o = mark(k.x, k.z, new THREE.PlaneGeometry(2.6, 0.62), 0xffffff); o.rotation.z = a; o.renderOrder = 49; const m = mark(k.x, k.z, new THREE.PlaneGeometry(2.3, 0.36), COLORS[k.to]); m.rotation.z = a; }
-    end.bells.forEach((b, i) => { for (let q = 0; q < 2; q++) mark(b.x, b.z, new THREE.RingGeometry(0.75 + q * 0.75, 0.98 + q * 0.75, 28), i === 2 ? 0xffffff : 0xdfe8ee); });
-    end.players.forEach((p) => { if (p.trail.length > 1) mark(p.trail[0] / 10, p.trail[1] / 10, new THREE.CircleGeometry(0.62, 20), COLORS[p.id]); });
+    for (const k of end.kills) for (const a of [0.785, -0.785]) { const o = mark(k.x, k.z, new THREE.PlaneGeometry(1.6, 0.4), 0xffffff); o.rotation.z = a; o.renderOrder = 49; const m = mark(k.x, k.z, new THREE.PlaneGeometry(1.4, 0.22), COLORS[k.to]); m.rotation.z = a; }
+    end.bells.forEach((b, i) => { for (let q = 0; q < 2; q++) mark(b.x, b.z, new THREE.RingGeometry(0.45 + q * 0.45, 0.6 + q * 0.45, 28), i === 2 ? 0xffffff : 0xdfe8ee); });
+    end.players.forEach((p) => { if (p.trail.length > 1) mark(p.trail[0] / 10, p.trail[1] / 10, new THREE.CircleGeometry(0.4, 20), COLORS[p.id]); });
     this.group.add(g);
   }
   growTrails(k) { for (const t of this.trails || []) t.geo.setDrawRange(0, Math.floor((t.count / 6) * Math.min(1, k)) * 6); }

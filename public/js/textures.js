@@ -163,6 +163,13 @@ export const glowTexture = () => canvasTex(128, 128, (g, s) => {
   g.fillStyle = k; g.fillRect(0, 0, s, s);
 });
 
+// Fades to nothing evenly after the final grade, so a light in a black corridor has no rim.
+export const softGlowTexture = () => canvasTex(256, 256, (g, s) => {
+  const k = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  for (let i = 0; i <= 24; i++) k.addColorStop(i / 24, `rgba(255,255,255,${((1 - i / 24) ** 3.6).toFixed(4)})`);
+  g.fillStyle = k; g.fillRect(0, 0, s, s);
+});
+
 export const flashTexture = () => { const r = rng(3); return canvasTex(256, 256, (g, s) => {
   g.translate(s / 2, s / 2);
   for (let i = 0; i < 11; i++) {

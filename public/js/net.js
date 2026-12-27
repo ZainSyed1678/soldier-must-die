@@ -5,11 +5,11 @@ import { SNAP_EVERY } from '/shared/constants.js';
 const NAMES = ['Rook', 'Vex', 'Moth', 'Dagger', 'Hollow', 'Crane', 'Sable', 'Tin'];
 
 export class Solo {
-  constructor({ name, bots, level, firstOut, seed }, onmsg) {
+  constructor({ name, bots, level, firstOut, unlimited, seed }, onmsg) {
     const names = [...NAMES].sort(() => Math.random() - 0.5);
     this.online = false; this.delay = 0.05; this.onmsg = onmsg; this.n = 0;
     this.match = new Match({
-      seed: seed ?? (Math.random() * 2 ** 32) >>> 0, firstOut, playOn: true,
+      seed: seed ?? (Math.random() * 2 ** 32) >>> 0, firstOut, unlimited, playOn: true,
       roster: [{ name, bot: false }, ...Array.from({ length: bots }, (_, i) => ({ name: names[i], bot: level }))],
     });
   }

@@ -73,7 +73,7 @@ class Room {
   constructor(code) {
     this.code = code;
     this.people = [];                             // sockets, in join order; [0] is the host
-    this.set = { bots: 0, level: 'normal', firstOut: true };
+    this.set = { bots: 0, level: 'normal', firstOut: true, unlimited: false };
     this.match = null;
     this.clock = 0; this.last = 0; this.n = 0;
     this.endAt = 0;
@@ -111,7 +111,7 @@ class Room {
     if (ws !== this.people[0] || this.match || !s) return;
     if (Number.isInteger(s.bots)) this.set.bots = Math.max(0, Math.min(MAX_PLAYERS - this.people.length, s.bots));
     if (LEVELS.includes(s.level)) this.set.level = s.level;
-    if (typeof s.firstOut === 'boolean') this.set.firstOut = s.firstOut;
+    for (const k of ['firstOut', 'unlimited']) if (typeof s[k] === 'boolean') this.set[k] = s[k];
     this.announce();
   }
 
@@ -121,7 +121,7 @@ class Room {
     const names = [...BOT_NAMES].sort(() => Math.random() - 0.5);
     const roster = this.people.map((p) => ({ name: p.name, bot: false }));
     for (let i = 0; i < this.set.bots; i++) roster.push({ name: names[i], bot: this.set.level });
-    this.match = new Match({ seed: (Math.random() * 2 ** 32) >>> 0, roster, firstOut: this.set.firstOut });
+    this.match = new Match({ seed: (Math.random() * 2 ** 32) >>> 0, roster, firstOut: this.set.firstOut, unlimited: this.set.unlimited });
     this.people.forEach((p, i) => { p.pid = i; this.send(p, this.match.intro(i)); });
     this.last = performance.now(); this.clock = 0; this.n = 0;
     this.announce();

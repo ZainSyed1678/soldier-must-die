@@ -76,7 +76,7 @@ export function makeMaze(seed) {
   const ec = centerOf(exitCell);
   const exit = { cell: exitCell, dir: side, x: ec.x + DX[side] * CELL / 2, z: ec.z + DZ[side] * CELL / 2 };
 
-  const m = { seed, walls, exit, boxes: [], near: [] };
+  const m = { seed, walls, exit };
   buildBoxes(m);
 
   // Spawns: far from the exit, far from each other.
@@ -99,7 +99,7 @@ export function makeMaze(seed) {
   for (let i = spawns.length - 1; i > 0; i--) { const j = r.int(i + 1); [spawns[i], spawns[j]] = [spawns[j], spawns[i]]; }
   m.spawns = spawns;
 
-  // Rifles: spread out, a real walk away from every spawn.
+  // The rifle: a real walk away from every spawn.
   const spawnFields = spawns.map((s) => distField(m, s));
   const items = [];
   while (items.length < RIFLES) {
@@ -117,7 +117,7 @@ export function makeMaze(seed) {
   }
   m.items = items.map((c) => {
     const p = centerOf(c);
-    return { x: p.x + r.range(-0.7, 0.7), z: p.z + r.range(-0.7, 0.7), rot: r() * Math.PI * 2 };
+    return { x: p.x + r.range(-0.4, 0.4), z: p.z + r.range(-0.4, 0.4), rot: r() * Math.PI * 2 };
   });
   return m;
 }
@@ -125,7 +125,8 @@ export function makeMaze(seed) {
 const crow = (a, b) => Math.hypot((a % N) - (b % N), Math.floor(a / N) - Math.floor(b / N));
 
 // Merge straight runs of wall into long boxes [x0, z0, x1, z1].
-function buildBoxes(m) {
+export function buildBoxes(m) {
+  m.boxes = []; m.near = [];
   const h = WALL_T / 2;
   const has = (c, d) => c >= 0 && (m.walls[c] >> d) & 1;
   for (let k = 0; k <= N; k++) {

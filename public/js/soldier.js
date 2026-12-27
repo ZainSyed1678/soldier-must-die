@@ -135,6 +135,7 @@ function build() {
 export const warmSoldier = () => { if (!geo) build(); return geo; };
 export const heldGun = (w) => { warmSoldier(); return guns[w].clone(); };
 
+const BAR = 0.56;
 const V = () => new THREE.Vector3();
 const t1 = V(), t2 = V(), t3 = V(), grip = V(), off = V(), fwd = V(), right = V(), up = new THREE.Vector3(0, 1, 0);
 const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), eul = new THREE.Euler();
@@ -164,6 +165,9 @@ export class SoldierModel {
     this.guns = [heldGun(0), heldGun(1)];
     this.guns.forEach((g) => this.gun.add(g));
     this.root.add(this.gun);
+    // health bar: a dark strip and a fill that shrinks towards its left end
+    const strip = (color, h, order) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ color, transparent: true, depthWrite: false, fog: false })); s.position.y = 2.06; s.scale.set(BAR, h, 1); s.renderOrder = order; this.root.add(s); return s; };
+    this.bar = [strip(0x4a4d50, 0.05, 10), strip(0xe2ddd0, 0.036, 11)];
     this.phase = 0; this.dead = 0; this.kick = 0; this.lx = 0; this.lz = 0; this.vx = 0; this.vz = 0; this.crouch = 0; this.legYaw = 0; this.move = 0; this.rl = 0;
     this.root.visible = false;
   }
@@ -171,6 +175,15 @@ export class SoldierModel {
   muzzle(out) { return out.set(0, this.w ? 0.054 : 0.0275, this.w ? -0.74 : -0.175).applyMatrix4(this.gun.matrixWorld); }
   reset(x, z, yaw) { this.lx = x; this.lz = z; this.vx = this.vz = 0; this.dead = 0; this.legYaw = yaw; this.deadT = 0; }
   die(angle) { this.dead = 1; this.deadT = 0; this.fall = angle; }
+
+  // hp 0..1, or nothing to hide it; `show` fades it out with the soldier
+  health(hp, show = 0) {
+    const [back, fill] = this.bar, on = hp > 0 && show > 0.01;
+    back.visible = fill.visible = on;
+    if (!on) return;
+    fill.scale.x = (BAR - 0.026) * hp; fill.center.x = 0.5 / hp;
+    fill.material.color.set(hp <= 0.35 ? 0xff5a45 : 0xe2ddd0); back.material.opacity = 0.7 * show; fill.material.opacity = 0.9 * show;
+  }
 
   // s: { x, z, yaw, pitch, w, reload }
   update(dt, s) {

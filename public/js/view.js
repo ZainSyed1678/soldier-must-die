@@ -1,11 +1,12 @@
 // Everything drawn on the canvas: scene, first-person weapon, sparks, blood and the final grade.
 import * as THREE from 'three';
-import { SIZE } from '/shared/constants.js';
+import { SIZE, SEE, TORCH, TORCH_ANGLE } from '/shared/constants.js';
 import { World, warmTextures } from './world.js';
 import { makePistol, makeRifle, makeHands, setGunEnv } from './guns.js';
 import { SoldierModel, warmSoldier, bake } from './soldier.js';
 import { MonsterModel, warmMonster } from './monster.js';
-import { flashTexture, bloodTexture, holeTexture, glowTexture } from './textures.js';
+import { HodModel, warmHod } from './hod.js';
+import { flashTexture, bloodTexture, holeTexture, softGlowTexture } from './textures.js';
 
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const R = Math.random, V = () => new THREE.Vector3();
@@ -91,7 +92,7 @@ export class View {
     this.u = { tex: { value: null }, px: { value: new THREE.Vector2() }, time: { value: 0 }, hurt: { value: 0 }, fear: { value: 0 }, reveal: { value: 0 }, dark: { value: 0 }, bright: { value: 1 }, grain: { value: 0.055 }, dead: { value: 0 }, day: { value: 0 } };
     this.post = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: this.u, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: POST_FS }));
     this.post.frustumCulled = false; this.postScene = new THREE.Scene(); this.postScene.add(this.post); this.postCam = new THREE.Camera();
-    this.time = 0; this.slow = 0; this.frames = 0; this.shake = 0;
+    this.time = 0; this.slow = 0; this.frames = 0; this.shake = 0; this.rumble = 0; this.scareT = 9;
   }
 
   // Heavy one-off work, split so the loading screen can breathe between steps.
@@ -100,8 +101,19 @@ export class View {
     yield 'Oiling the guns'; setGunEnv(this.renderer); this.buildGun();
     yield 'Dressing soldiers'; warmSoldier(); this.soldiers = [0, 1, 2, 3, 4].map((i) => new SoldierModel(i)); this.soldiers.forEach((s) => this.scene.add(s.root));
     yield 'Breaking legs'; warmMonster(); this.monster = new MonsterModel(); this.scene.add(this.monster.group);
-    this.buildFx();
+    yield 'Something else is in here'; warmHod(); this.hod = new HodModel(); this.scene.add(this.hod.group);
+    this.buildFx(); this.buildStage();
   }
+
+  // Jumpscares happen on a small stage of their own, drawn over the maze, so no wall can get in the way.
+  buildStage() {
+    this.stage = new THREE.Scene(); this.stageCam = new THREE.PerspectiveCamera(62, 1, 0.02, 12);
+    const front = new THREE.PointLight(0xcfe2ff, 1.5, 5, 1.3); front.position.set(0.35, 1.7, -1.5);
+    this.stage.add(new THREE.HemisphereLight(0x5a6c88, 0x1a0503, 0.35), front); this.stageLight = front;
+    this.faces = [new HodModel(), new MonsterModel()];
+    this.faces.forEach((f) => this.stage.add(f.group));
+  }
+  scare(i) { this.scareT = 0; this.scareFace = i; this.faces.forEach((f, k) => { f.group.visible = k === i; f.fresh = true; }); }
 
   buildGun() {
     this.vm = new THREE.Scene(); this.vmCam = new THREE.PerspectiveCamera(50, 1, 0.01, 5);
@@ -126,7 +138,16 @@ export class View {
   }
 
   buildFx() {
-    this.lamp = new THREE.PointLight(0xb9cbe4, 2.4, 13, 0.8);
+    this.lamp = new THREE.PointLight(0xb9cbe4, 2.4, SEE + 0.8, 1);          // your own eyes in the dark
+    this.glow = softGlowTexture();
+    // There is one rifle, so one flashlight: in your hands, in someone else's, or lying where they dropped it.
+    // It never leaves the scene, only goes dark, because changing the number of lights rebuilds every shader.
+    const t = this.torch = new THREE.SpotLight(0xfff0d2, 0, TORCH + 2, TORCH_ANGLE, 0.6, 0.75);
+    t.castShadow = true; t.shadow.mapSize.set(1024, 1024); t.shadow.camera.near = 0.12; t.shadow.bias = -0.002; t.shadow.normalBias = 0.02; t.shadow.autoUpdate = false;
+    this.beam = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0xfff0d2, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    this.eye = new THREE.PointLight(0xcfe8ff, 0, 6.5, 1.2);                       // what burns in Hod's mouth
+    this.scene.add(t, t.target, this.beam, this.eye);
+    this.wisps = [0, 1, 2, 3, 4].map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0x7fb4d6, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); s.visible = false; this.scene.add(s); return s; });
     this.flashes = [0, 1].map(() => { const l = new THREE.PointLight(0xffa552, 0, 26, 0.6); l.life = 0; return l; });
     this.scene.add(this.lamp, ...this.flashes);
     this.sparks = new Particles(260, 1000, THREE.AdditiveBlending); this.puffs = new Particles(220, 1000, THREE.NormalBlending);
@@ -136,7 +157,7 @@ export class View {
     this.flares = Array.from({ length: 4 }, () => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex, color: new THREE.Color(5, 4, 3), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); s.visible = false; s.life = 0; this.scene.add(s); return s; });
     const brass = new THREE.MeshStandardMaterial({ color: 0xb08a3c, metalness: 0.8, roughness: 0.35 }), sg = new THREE.CylinderGeometry(0.0055, 0.006, 0.024, 7);
     this.shells = Array.from({ length: 18 }, () => { const m = new THREE.Mesh(sg, brass); m.visible = false; m.v = V(); m.life = 0; this.scene.add(m); return m; });
-    this.glow = glowTexture(); this.pools = [];
+    this.pools = [];
   }
 
   setMaze(maze) {
@@ -145,7 +166,8 @@ export class View {
     this.scene.add(this.world.group); this.scene.fog = this.world.fog;
     this.holes.clear(); this.blood.clear(); this.pools = [];
     for (const s of this.soldiers) { s.root.visible = false; s.ghost.visible = false; s.reset(0, 0, 0); s.gun.visible = true; }
-    this.monster.group.visible = false; this.monster.fresh = true;
+    this.monster.group.visible = false; this.monster.fresh = true; this.hod.group.visible = false; this.eye.intensity = 0; this.scareT = 9; this.rumble = 0;
+    this.setTorch(null); for (const s of this.wisps) s.visible = false;
     this.g.w = 0; this.g.raise = 0;
     for (const k of ['hurt', 'fear', 'reveal', 'dark', 'dead', 'day']) this.u[k].value = 0;
     this.shake = 0; this.settle = 2;
@@ -163,9 +185,22 @@ export class View {
     this.rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: this.quality === 'low' ? 0 : 4 });
     this.u.tex.value = this.rt.texture; this.u.px.value.set(1 / W, 1 / H);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
-    if (this.vmCam) { this.vmCam.aspect = w / h; this.vmCam.updateProjectionMatrix(); }
+    for (const c of [this.vmCam, this.stageCam]) if (c) { c.aspect = w / h; c.updateProjectionMatrix(); }
     const s = H / (2 * Math.tan(THREE.MathUtils.degToRad(35)));
     if (this.sparks) this.sparks.m.material.uniforms.s.value = this.puffs.m.material.uniforms.s.value = s;
+  }
+
+  // at: { x, y, z, dx, dy, dz, mine } or null for nobody. Someone else's also shows as a glare when it points at you.
+  setTorch(at, k = 1) {
+    const t = this.torch;
+    t.intensity = at ? 9 * k : 0; this.beam.material.opacity = 0; this.beam.visible = false;
+    if (!at) return;
+    t.position.set(at.x, at.y, at.z); t.target.position.set(at.x + at.dx, at.y + at.dy, at.z + at.dz); t.target.updateMatrixWorld(); t.updateMatrixWorld();
+    t.shadow.needsUpdate = true;
+    if (at.mine) return;
+    const to = t1.copy(this.camera.position).sub(t.position), d = to.length() || 1, face = (to.x * at.dx + to.y * at.dy + to.z * at.dz) / d;
+    this.beam.position.copy(t.position); this.beam.visible = true;
+    this.beam.material.opacity = 0.12 + 0.88 * THREE.MathUtils.smoothstep(face, 0.75, 1); this.beam.scale.setScalar(0.4 + 2.4 * THREE.MathUtils.smoothstep(face, 0.86, 1));
   }
 
   // --- effects ----------------------------------------------------------------------------------
@@ -242,12 +277,25 @@ export class View {
     }
     for (const p of this.pools) if (p.s < 1.75) { p.s += dt * 0.22; this.blood.add(p.x, 0.004, p.z, 0, 1, 0, p.s, p.slot); }
     this.sparks.update(dt); this.puffs.update(dt);
-    this.shake = damp(this.shake, 0, 9, dt);
+    this.shake = damp(this.shake, 0, 9, dt); this.rumble = Math.max(0, this.rumble - dt / 1.6);
+    this.updateScare(dt);
     for (const [k, v] of [['hurt', 2.2]]) this.u[k].value = damp(this.u[k].value, 0, v, dt);
   }
 
+  updateScare(dt) {                                // out of the dark, in your face, gone: under a second
+    if (this.scareT > 0.8) return;
+    const t = this.scareT += dt, hod = this.scareFace === 0, f = this.faces[this.scareFace], c = this.stageCam;
+    if (t > 0.8) { f.group.visible = false; return; }
+    f.update(dt, 0, 0, 0, hod ? 'scare' : 'windup', 0);
+    const k = Math.min(1, t / 0.16), near = hod ? 0.5 : 0.36, d = near + (1 - k * k) * 2.4 - Math.max(0, t - 0.16) * 0.12, w = 0.028;
+    const head = t2.setFromMatrixPosition(f.b.head.matrixWorld);
+    c.position.set(head.x + (R() - 0.5) * w, head.y + (hod ? 0.12 : 0.1) + (R() - 0.5) * w, head.z - 0.1 - d);
+    c.lookAt(head.x, head.y + (hod ? 0.08 : 0.1), head.z); c.rotateZ((R() - 0.5) * 0.09); c.updateMatrixWorld();
+    this.stageLight.position.copy(c.position).add(t1.set(0.25, 0.3, 0)); this.stageLight.intensity = t > 0.7 ? 0 : 1.5;
+  }
+
   setCamera(x, y, z, yaw, pitch, roll = 0, fov = 70) {
-    const c = this.camera, s = this.shake;
+    const c = this.camera, s = this.shake + this.rumble * 1.1;
     c.position.set(x, y, z); c.rotation.order = 'YXZ';
     c.rotation.set(pitch + (R() - 0.5) * s * 0.012, yaw + (R() - 0.5) * s * 0.012, roll + (R() - 0.5) * s * 0.016);
     if (Math.abs(c.fov - fov) > 0.01) { c.fov = fov; c.updateProjectionMatrix(); }
@@ -262,6 +310,7 @@ export class View {
     r.render(this.scene, this.camera);
     this.calls = r.info.render.calls;
     if (showGun) { r.clearDepth(); r.render(this.vm, this.vmCam); }
+    if (this.scareT <= 0.8) { r.clearDepth(); r.render(this.stage, this.stageCam); }
     r.setRenderTarget(null); r.render(this.postScene, this.postCam);
     // Hold the frame rate by giving up pixels, never the other way round.
     // Judged on whole windows of frames, so one hitch while a maze loads costs nothing.

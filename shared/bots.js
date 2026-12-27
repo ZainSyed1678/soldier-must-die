@@ -1,12 +1,13 @@
 // Bots press the same buttons a person does and only know what they have seen or heard.
-// They map the maze cell by cell, chase footsteps, and lose their nerve near the crawler.
-import { N, CELL, SEE, SIZE, B_FIRE, B_RELOAD, B_SNEAK, EYE, GUNS } from './constants.js';
+// They map the maze cell by cell, chase footsteps, lose their nerve near the crawler and run from Hod.
+// Dead ones haunt whoever is left.
+import { N, CELL, SEE, TORCH, TORCH_ANGLE, SIZE, B_FIRE, B_RELOAD, B_SNEAK, B_SWAP, B_RUN, B_ACT, EYE, GUNS, GHOST } from './constants.js';
 import { cellOf, centerOf, neighbor, findPath, distField, clear, DX, DZ } from './maze.js';
 
 const SKILL = {
-  easy:   { react: [0.7, 1.1],  err: 0.095, turn: 4.5, hear: 0.55, nerve: 0.5,  chase: 0.18, gap: [0.45, 0.8], burst: [2, 2], rest: [0.6, 1.0], settle: 2.2 },
-  normal: { react: [0.42, 0.7], err: 0.058, turn: 7,   hear: 0.8,  nerve: 0.75, chase: 0.28, gap: [0.32, 0.55], burst: [2, 3], rest: [0.42, 0.75], settle: 1.5 },
-  hard:   { react: [0.24, 0.4], err: 0.032, turn: 10,  hear: 1,    nerve: 0.95, chase: 0.42, gap: [0.2, 0.32], burst: [3, 4], rest: [0.24, 0.45], settle: 0.8 },
+  easy:   { react: [0.7, 1.1],  err: 0.095, turn: 4.5, hear: 0.55, nerve: 0.5,  chase: 0.08, gap: [0.45, 0.8], burst: [2, 2], rest: [0.6, 1.0], settle: 2.2 },
+  normal: { react: [0.42, 0.7], err: 0.058, turn: 7,   hear: 0.8,  nerve: 0.75, chase: 0.14, gap: [0.32, 0.55], burst: [2, 3], rest: [0.42, 0.75], settle: 1.5 },
+  hard:   { react: [0.24, 0.4], err: 0.032, turn: 10,  hear: 1,    nerve: 0.95, chase: 0.24, gap: [0.2, 0.32], burst: [3, 4], rest: [0.24, 0.45], settle: 0.8 },
 };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -27,12 +28,14 @@ export class Bot {
     this.nextClick = 0; this.burst = 0;
     this.errA = this.r() * 10; this.errB = this.r() * 10;
     this.freeze = 0; this.scared = false; this.nerveOk = true;
-    this.lane = this.r.range(-0.6, 0.6);
+    this.lane = this.r.range(-0.35, 0.35);
     this.thinkT = this.r() * 0.1;
     this.stuckT = 0; this.lx = 0; this.lz = 0;
     this.yaw = me.body.y; this.pitch = 0; this.look = null;
-    this.pace = 'run'; this.paceT = this.r.range(3, 9);  // run, creep or stop and listen
-    this.leaveAt = this.r.range(95, 150);                // before this they would rather hunt than leave
+    this.pace = 'walk'; this.paceT = this.r.range(3, 9); // walk, creep or stop and listen
+    this.fleeing = false;
+    this.haunts = null; this.hauntT = 0; this.markT = this.r.range(1, 9); this.stepT = this.r.range(1, 7);  // for afterwards
+    this.leaveAt = this.r.range(80, 140);                // before this they would rather hunt than leave
     this.cmd = { mx: 0, mz: 0, y: this.yaw, p: 0, b: 0 };
   }
 
@@ -81,17 +84,17 @@ export class Bot {
   think() {
     const { m, me } = this, b = me.body;
     const c = cellOf(b.x, b.z);
-    if (c !== this.cell) { this.cell = c; this.visited[c] = 1; this.learn(c); this.lane = this.r.range(-0.6, 0.6); }
+    if (c !== this.cell) { this.cell = c; this.visited[c] = 1; this.learn(c); this.lane = this.r.range(-0.35, 0.35); }
 
     // Who can it see?
     let foe = null, fd = Infinity;
     for (const p of m.living()) {
       if (p === me) continue;
       const dx = p.body.x - b.x, dz = p.body.z - b.z, d = Math.hypot(dx, dz);
-      if (m.t < p.revealUntil && d < 40 && !(d < SEE)) this.heard = { x: p.body.x, z: p.body.z, t: m.t, d, loud: 2, go: d < 25 };
-      const flash = m.t - p.shotAt < 0.25 && d < 26;
-      if (d > SEE && !flash) continue;
+      if (m.t < p.revealUntil && !(d < SEE)) this.heard = { x: p.body.x, z: p.body.z, t: m.t, d, loud: 2, go: d < 14 };
       const off = Math.abs(wrap(Math.atan2(-dx, -dz) - b.y));
+      const flash = m.t - p.shotAt < 0.25 || (d < TORCH && (p.body.w || (b.w && off < TORCH_ANGLE)));   // muzzle or flashlight
+      if (d > SEE && !flash) continue;
       if (off > 1.05 && d > 2.2 && !flash) continue;
       if (d >= fd || !clear(m.maze, b.x, b.z, p.body.x, p.body.z)) continue;
       fd = d; foe = p;
@@ -112,12 +115,17 @@ export class Bot {
     // The crawler.
     const mon = m.monster;
     const md = mon.awake ? Math.hypot(mon.x - b.x, mon.z - b.z) : 99;
-    if (md < 9.5 * this.k.hear + 1.5 && mon.state !== 'feed') {
+    if (md < 6 * this.k.hear + 1 && mon.state !== 'feed') {
       if (!this.scared) { this.scared = true; this.nerveOk = this.r() < this.k.nerve; this.freeze = 0; }
-    } else if (md > 12) this.scared = false;
-    if (this.scared && this.nerveOk && md < 5.5) {
+    } else if (md > 8) this.scared = false;
+    if (this.scared && this.nerveOk && md < 3.6) {
       if (!this.freeze) this.freeze = m.t + this.r.range(5, 8);
-    } else if (md > 7) this.freeze = 0;
+    } else if (md > 4.6) this.freeze = 0;
+
+    // Hod. Its light gives it away down a straight corridor, and people it was sent after are told.
+    const hod = m.hod, hd = hod.awake ? hod.to(b) : 99;
+    this.fleeing = hod.awake && hod.state !== 'eat' && ((hod.track > 0 && hod.marked === me.id) || (hd < SEE && clear(m.maze, b.x, b.z, hod.x, hod.z)));
+    if (this.fleeing) this.freeze = 0;
 
     this.pickGoal(c, md);
   }
@@ -127,8 +135,8 @@ export class Bot {
     let goal = -1;
     this.exact = null;
 
-    if (this.scared && md < 8 && !(this.freeze && m.t < this.freeze)) {
-      const away = distField({ walls: this.walls }, cellOf(m.monster.x, m.monster.z));
+    if (this.fleeing || (this.scared && md < 5 && !(this.freeze && m.t < this.freeze))) {
+      const from = this.fleeing ? m.hod : m.monster, away = distField({ walls: this.walls }, cellOf(from.x, from.z));
       let best = away[c];
       for (let d = 0; d < 4; d++) {
         const n = neighbor(c, d);
@@ -148,7 +156,7 @@ export class Bot {
       for (const it of m.items) {
         if (it.gone) continue;
         const d = Math.hypot(it.x - b.x, it.z - b.z);
-        if (d < 11 && clear(m.maze, b.x, b.z, it.x, it.z)) { this.exact = d < 5 ? it : null; this.setGoal(cellOf(it.x, it.z), c); return; }
+        if (d < 11 && clear(m.maze, b.x, b.z, it.x, it.z)) { this.exact = d < 2.5 ? it : null; this.setGoal(cellOf(it.x, it.z), c); return; }
       }
     }
     const urgent = m.t > 135;
@@ -201,7 +209,7 @@ export class Bot {
       }
       if (tx !== undefined) {
         const dx = tx - b.x, dz = tz - b.z, l = Math.hypot(dx, dz);
-        if (l > 0.35) { wx = dx / l; wz = dz / l; }
+        if (l > 0.25) { wx = dx / l; wz = dz / l; }
       }
     }
 
@@ -209,18 +217,27 @@ export class Bot {
     this.paceT -= dt;
     if (this.paceT <= 0) {
       const q = this.r();
-      this.pace = q < 0.5 ? 'run' : q < 0.78 ? 'creep' : 'listen';
-      this.paceT = this.pace === 'run' ? this.r.range(3, 9) : this.pace === 'creep' ? this.r.range(2.5, 6) : this.r.range(1.2, 3.2);
+      this.pace = q < 0.42 ? 'walk' : q < 0.78 ? 'creep' : 'listen';
+      this.paceT = this.pace === 'walk' ? this.r.range(3, 9) : this.pace === 'creep' ? this.r.range(2.5, 6) : this.r.range(1.2, 3.2);
     }
-    const hurry = this.scared || m.t > 135 || (this.exit && m.t > this.leaveAt) || (this.heard && this.heard.go && m.t - this.heard.t < 3);
+    const hurry = this.fleeing || this.scared || m.t > 135 || (this.exit && m.t > this.leaveAt) || (this.heard && this.heard.go && m.t - this.heard.t < 3);
     if (!hurry && !this.foe) {
       if (this.pace === 'creep') bits |= B_SNEAK;
       else if (this.pace === 'listen') { wx = 0; wz = 0; }
     }
+    if (this.fleeing || (hurry && m.t > 135 && b.sta > 0.6)) bits |= B_RUN;
+    // Out of bullets here but not in the other gun
+    const dry = (w) => (w ? !b.has || b.m1 + b.r1 <= 0 : b.m0 + b.r0 <= 0), unarmed = dry(0) && dry(1);
+    if (dry(b.w) && b.has && !dry(1 - b.w) && !b.sw) bits |= B_SWAP;
 
     // --- fighting
     const engaged = this.foe && this.foeVis;
-    if (engaged && !(frozen && m.monster.state === 'hunt')) {
+    if (engaged && unarmed) {                       // nothing left to answer with: get away from them
+      const f = this.foe.body, dx = f.x - b.x, dz = f.z - b.z, d = Math.hypot(dx, dz) || 1;
+      if (!this.fleeing) { wx = -dx / d; wz = -dz / d; }
+      bits |= B_RUN;
+      aimYaw = Math.atan2(-wx, -wz);
+    } else if (engaged && !this.fleeing && !(frozen && m.monster.state === 'hunt')) {
       const f = this.foe.body, dx = f.x - b.x, dz = f.z - b.z, d = Math.hypot(dx, dz);
       const track = Math.min(1, (m.t - this.foeSince) / 1.3);
       // The opening shots go wide: near misses are the warning a person gets.
@@ -248,8 +265,8 @@ export class Bot {
         } else if (m.t > this.nextClick) { bits |= B_FIRE; this.nextClick = m.t + this.r.range(...this.k.gap); }
       }
     } else {
-      if (b.rl <= 0 && ((b.w === 0 && b.m0 < 4) || (b.w === 1 && b.m1 < 10 && b.r1 > 0))) bits |= B_RELOAD;
-      if (this.foe && this.foeAt && !frozen) aimYaw = Math.atan2(-(this.foeAt.x - b.x), -(this.foeAt.z - b.z));
+      if (b.rl <= 0 && ((b.w === 0 && b.m0 < 4 && b.r0 > 0) || (b.w === 1 && b.m1 < 10 && b.r1 > 0))) bits |= B_RELOAD;
+      if (this.foe && this.foeAt && !frozen && !this.fleeing && !unarmed) aimYaw = Math.atan2(-(this.foeAt.x - b.x), -(this.foeAt.z - b.z));
       else if (this.heard && m.t - this.heard.t < 1.2 && this.heard.d < 12) aimYaw = Math.atan2(-(this.heard.x - b.x), -(this.heard.z - b.z));
       else if (Math.hypot(wx, wz) > 0.1) aimYaw = Math.atan2(-wx, -wz) + Math.sin(m.t * 0.9 + me.id * 2) * 0.35;
       if (this.heard && m.t - this.heard.t < 2 && this.heard.d < 9 && this.k.hear > 0.9) bits |= B_SNEAK;
@@ -267,16 +284,40 @@ export class Bot {
     if (this.stuckT > 1.2) {
       if (Math.hypot(b.x - this.lx, b.z - this.lz) < 0.25 && Math.hypot(wx, wz) > 0.3) {
         this.goal = -1; this.path = null; this.exact = null;
-        this.lane = this.r.range(-0.8, 0.8);
+        this.lane = this.r.range(-0.45, 0.45);
         this.heard = null;
       }
       this.lx = b.x; this.lz = b.z; this.stuckT = 0;
     }
 
-    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    return this.press(wx, wz, bits);
+  }
+
+  press(wx, wz, bits) {
+    const { cmd } = this, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     cmd.mx = wx * c - wz * s;
     cmd.mz = -wx * s - wz * c;
     cmd.y = this.yaw; cmd.p = this.pitch; cmd.b = bits;
     return cmd;
+  }
+
+  // Dead: drift after one of the living, make noises near them, and give them to Hod.
+  haunt(dt) {
+    const { m, me } = this, b = me.body, dead = m.t - me.endT;
+    this.hauntT -= dt;
+    if (!this.haunts || !this.haunts.alive || this.haunts.out || this.hauntT <= 0) {
+      const l = m.living();
+      this.haunts = l.length ? this.r.pick(l) : null; this.hauntT = this.r.range(12, 25);
+    }
+    if (!this.haunts || dead < 1.5) return this.press(0, 0, 0);
+    const q = this.haunts.body, dx = q.x - b.x, dz = q.z - b.z, d = Math.hypot(dx, dz) || 1;
+    this.yaw = wrap(this.yaw + Math.max(-3 * dt, Math.min(3 * dt, wrap(Math.atan2(-dx, -dz) - this.yaw))));
+    let bits = 0;
+    if (dead > GHOST.wait && d < GHOST.reach) {
+      if (m.t >= me.markAt && (this.markT -= dt) <= 0) { bits |= B_FIRE; if (Math.abs(wrap(Math.atan2(-dx, -dz) - this.yaw)) < 0.2) this.markT = this.r.range(1, 9); }
+      if (m.t >= me.stepsAt && (this.stepT -= dt) <= 0) { bits |= B_ACT; this.stepT = this.r.range(2, 10); }
+    }
+    const go = d > 4 ? 1 : d < 2 ? -0.6 : 0, side = Math.sin(m.t * 0.7 + me.id) * 0.4;
+    return this.press((dx / d) * go - (dz / d) * side, (dz / d) * go + (dx / d) * side, bits);
   }
 }

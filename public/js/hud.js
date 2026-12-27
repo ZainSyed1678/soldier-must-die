@@ -1,5 +1,6 @@
 // In-round overlay: clock, health, ammo, messages and direction cues.
-import { ROUND_TIME, COLORS, GUNS, REVEAL_TIME } from '/shared/constants.js';
+import { ROUND_TIME, COLORS, GUNS, REVEAL_TIME, HP } from '/shared/constants.js';
+import { paceOf } from '/shared/player.js';
 
 const $ = (s) => document.querySelector(s);
 const text = (el, v) => { if (el.textContent !== v) el.textContent = v; };
@@ -17,7 +18,7 @@ export class Hud {
     $('#alive').replaceChildren(...players.map((p) => { const i = document.createElement('i'); i.style.color = i.style.background = COLORS[p.id]; i.title = p.name; return i; }));
     $('#feed').replaceChildren(); $('#arcs').replaceChildren(); this.arcs = [];
     this.bells.forEach((b) => b.classList.remove('rung'));
-    this.root.classList.remove('watching'); $('#spec').hidden = true; $('#exposed').hidden = true;
+    this.root.classList.remove('watching', 'haunting'); $('#spec').hidden = $('#haunt').hidden = true; $('#cross').classList.remove('on'); $('#exposed').hidden = true;
     this.say('', '', 0.01);
   }
 
@@ -62,13 +63,24 @@ export class Hud {
     this.root.classList.toggle('watching', g.watching);
     if (g.watching) return;
     const b = g.body, hp = Math.max(0, Math.round(g.hp)), H = $('#hp');
-    text(H.children[0], String(hp)); H.querySelector('i').style.transform = `scaleX(${hp / 100})`; H.classList.toggle('low', hp <= 35);
-    const n = b.sp > 2.4 ? 3 : b.sp > 0.4 ? 1 : 0, L = $('#loud');
-    if (L.dataset.n !== String(n)) { L.dataset.n = n; text(L.querySelector('em'), ['Silent', 'Quiet', '', 'Loud'][n]); }
+    text(H.children[2], String(hp)); H.querySelector('i').style.transform = `scaleX(${hp / HP})`; H.classList.toggle('low', hp <= 35);
+    const S = $('#stam'); S.querySelector('i').style.transform = `scaleX(${b.sta})`; S.classList.toggle('spent', b.wd > 0); text(S.children[0], b.wd > 0 ? 'Winded' : 'Stamina');
+    const n = paceOf(b.sp || 0), L = $('#loud');
+    if (L.dataset.n !== String(n)) { L.dataset.n = n; text(L.querySelector('em'), ['Silent', 'Quiet', 'Heard nearby', 'Loud'][n]); }
     const mag = b.w ? b.m1 : b.m0, A = $('#ammo');
-    text($('#gun'), b.rl > 0 ? 'Reloading' : GUNS[b.w].id); text($('#mag'), String(mag)); text($('#res'), b.w ? String(b.r1) : ''); A.classList.toggle('dry', mag <= (b.w ? 6 : 2));
+    text($('#gun'), b.rl > 0 ? 'Reloading' : GUNS[b.w].id); text($('#mag'), String(mag)); text($('#res'), b.inf ? '∞' : String(b.w ? b.r1 : b.r0)); A.classList.toggle('dry', mag <= (b.w ? 6 : 2));
     $('#cross').style.setProperty('--g', `${(4 + g.spread * 260).toFixed(1)}px`);
     const E = $('#exposed'); E.hidden = !(g.reveal > 0); if (g.reveal > 0) E.lastElementChild.style.transform = `scaleX(${g.reveal / REVEAL_TIME})`;
+  }
+
+  // Ghost: g is [until awake, until next point-out, until next footsteps], or null. `aimed` is who is in the sights.
+  haunt(g, aimed) {
+    const H = $('#haunt'); H.hidden = !g; this.root.classList.toggle('haunting', !!g);
+    if (!g) return;
+    const [wait, mark, steps] = g;
+    text(H.children[0], wait > 0 ? `You are a ghost. Drift for ${Math.ceil(wait)}` : 'You are a ghost');
+    for (const [k, t] of [['mark', Math.max(wait, mark)], ['steps', Math.max(wait, steps)]]) { const d = H.querySelector(`[data-a=${k}]`); d.classList.toggle('ready', t <= 0); text(d.children[2], t > 0 ? String(Math.ceil(t)) : k === 'mark' ? aimed || 'Nobody in sight' : 'Ready'); }
+    $('#cross').classList.toggle('on', !!aimed && Math.max(wait, mark) <= 0); $('#cross').style.setProperty('--g', '9px');
   }
 
   watch(title, sub) { const s = $('#spec'); s.hidden = !title; if (title) { text(s.children[0], title); text(s.children[1], sub); } }

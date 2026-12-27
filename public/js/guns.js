@@ -14,7 +14,7 @@ export function setGunEnv(renderer) {             // faint window-like strips so
   strip(0x9fc0e8, 5, 0, 6, 1, 7, 1.6); strip(0xbfd0e8, 2.2, -6, 1.5, -1, 1, 6); strip(0xffd0a0, 1.2, 6, -0.5, 2, 1.2, 4); strip(0x6c86a8, 0.8, 0, 1, -7, 9, 2);
   const g = new THREE.PMREMGenerator(renderer);
   env = g.fromScene(s, 0.02).texture;
-  if (M) for (const m of Object.values(M)) { m.envMap = env; m.needsUpdate = true; }
+  if (M) for (const m of Object.values(M)) if (m.isMeshStandardMaterial) { m.envMap = env; m.needsUpdate = true; }
 }
 
 function checker() {                              // the 1911's checkered grip panels
@@ -34,7 +34,7 @@ function mats() {
   const std = (color, metalness, roughness, extra) => new THREE.MeshStandardMaterial({ color, metalness, roughness, envMap: env, envMapIntensity: 1.3, ...extra });
   const ck = checker();
   M = {
-    blue: std(0x2c3440, 0.92, 0.34), frame: std(0x232932, 0.9, 0.42), worn: std(0x7d8590, 0.95, 0.3), dark: std(0x0b0c0e, 0.5, 0.6),
+    blue: std(0x2c3440, 0.92, 0.34), frame: std(0x232932, 0.9, 0.42), worn: std(0x7d8590, 0.95, 0.3), lens: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 3.1, 2.5) }), dark: std(0x0b0c0e, 0.5, 0.6),
     grip: std(0x16120f, 0.05, 0.7, { bumpMap: ck, bumpScale: 1.4 }), poly: std(0x15171a, 0.1, 0.58), parker: std(0x1f2226, 0.65, 0.52), mag: std(0x24272c, 0.6, 0.45), bolt: std(0xb8bcc0, 0.95, 0.28),
   };
   return M;
@@ -125,6 +125,11 @@ export function makeRifle() {
   part(g, tube(0.0108, 0.044, 12), m.parker, 0, 0.054, -0.708);
   for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 1.5 - Math.PI * 0.25; part(g, new THREE.BoxGeometry(0.0026, 0.0026, 0.026), m.dark, Math.cos(a) * 0.0102, 0.054 + Math.sin(a) * 0.0102, -0.71); }
   part(g, new THREE.CircleGeometry(0.0052, 12).rotateY(Math.PI), m.dark, 0, 0.054, -0.7305);
+  // flashlight clamped to the left of the handguard
+  part(g, tube(0.0125, 0.085, 14), m.dark, -0.041, 0.056, -0.42);
+  part(g, tube(0.0135, 0.026, 16, 0.0175), m.parker, -0.041, 0.056, -0.474);
+  part(g, new THREE.CircleGeometry(0.0145, 16).rotateY(Math.PI), m.lens, -0.041, 0.056, -0.4875);
+  part(g, new THREE.BoxGeometry(0.02, 0.012, 0.03), m.parker, -0.028, 0.054, -0.41);
   Object.assign(g.userData, { slide: bolt, trig, mag, muzzle: new THREE.Vector3(0, 0.054, -0.735), port: new THREE.Vector3(0.016, 0.058, -0.095), left: new THREE.Vector3(0, 0.022, -0.31) });
   return g;
 }

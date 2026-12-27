@@ -3,6 +3,9 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import WebSocket from 'ws';
+import { newBody } from '../shared/player.js';
+
+const PACKED = Object.keys(newBody(0, 0));
 
 const PORT = 20000 + Math.floor(Math.random() * 20000);
 let server;
@@ -50,6 +53,13 @@ test('when someone disconnects mid-round the others play on, and can start again
   await all[1].next((m) => m.k === 'room' && !m.playing).catch(() => {});
   all[1].send({ k: 'set', set: { bots: 2 } }); const again = all[1].next((m) => m.k === 'start'); all[1].send({ k: 'start' }); assert.equal((await again).players.length, 3);
   close(all);
+});
+test('two magazines unless the host asks for unlimited ammo', async () => {
+  const { all } = await room(2), spare = async () => { const s = all[0].next((m) => m.k === 's'); all[0].send({ k: 'start' }); return (await s).me[PACKED.indexOf('inf')]; };
+  assert.equal(await spare(), 0); const over = all[0].next((m) => m.k === 'room' && !m.playing); all[1].ws.close(); await over;
+  const c = await client(), j = c.next((m) => m.k === 'room'); c.send({ k: 'join', name: 'P', code: all[0].log.find((m) => m.k === 'room').code }); await j;
+  const set = c.next((m) => m.k === 'room' && m.set.unlimited); all[0].send({ k: 'set', set: { unlimited: true } }); await set;
+  assert.equal(await spare(), 1); close([all[0], c]);
 });
 test('files outside the game folders are not served', async () => {
   for (const p of ['/../server.js', '/shared/..%2f..%2fserver.js', '/shared/%2e%2e/package.json', '/package.json', '/three/../../../package.json']) assert.equal((await fetch(`http://127.0.0.1:${PORT}${p}`)).status, 404, p);
