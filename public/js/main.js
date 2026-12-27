@@ -17,7 +17,7 @@ const round4 = (v) => Math.round(v * 10000) / 10000;
 const ease = (k) => k * k * (3 - 2 * k);
 
 // --- settings ---------------------------------------------------------------------------------------
-const saved = { sens: 1, vol: 0.8, bright: 1, fov: 74, quality: 'high', cues: '0', name: '', bots: '4', level: 'normal', rule: '1', ammo: '0' };
+const saved = { sens: 1, vol: 0.8, bright: 1, fov: 74, quality: 'high', cues: '0', full: '0', name: '', bots: '4', level: 'normal', rule: '1', ammo: '0' };
 try { Object.assign(saved, JSON.parse(localStorage.getItem('smd') || '{}')); } catch { /* private window */ }
 const save = () => { try { localStorage.setItem('smd', JSON.stringify(saved)); } catch { /* private window */ } };
 
@@ -61,6 +61,13 @@ segment('solo-rule', saved.rule, (v) => { saved.rule = v; save(); });
 segment('solo-ammo', saved.ammo, (v) => { saved.ammo = v; save(); });
 segment('set-quality', saved.quality, (v) => { saved.quality = v; save(); view.setQuality(v); });
 segment('set-cues', saved.cues, (v) => { saved.cues = v; save(); });
+segment('set-full', saved.full, (v) => { saved.full = v; save(); if (v === '1') fullScreen(); else if (document.fullscreenElement) document.exitFullscreen(); });
+$('row-full').hidden = !document.fullscreenEnabled;
+// In full screen a page may take over keys the browser normally keeps. W and Q are game keys, and with Ctrl they close things.
+async function fullScreen() {
+  if (saved.full !== '1' || document.fullscreenElement) return;
+  try { await document.documentElement.requestFullscreen(); await navigator.keyboard?.lock?.(['KeyW', 'KeyQ']); } catch { /* not allowed here: the game plays on in its window */ }
+}
 for (const [id, key, show, apply] of [
   ['set-sens', 'sens', (v) => v.toFixed(2)], ['set-vol', 'vol', (v) => Math.round(v * 100) + '%', (v) => A.setVolume(v)],
   ['set-bright', 'bright', (v) => Math.round(v * 100) + '%'], ['set-fov', 'fov', (v) => v + '°'],
@@ -139,9 +146,10 @@ const keys = new Set(), input = { fire: false, reload: false, swap: 0, dx: 0, dy
 const playing = () => game && !game.ended && !screen;
 let lockAt = 0;
 async function lock() {
-  if (DEV.nolock) return;
+  if (DEV.nolock) return fullScreen();
   lockAt = performance.now();
   try { await canvas.requestPointerLock({ unadjustedMovement: true }); } catch { try { await canvas.requestPointerLock(); } catch { if (game && !game.ended && !document.pointerLockElement) pause(game.clock < 1.5); } }
+  fullScreen();                                      // after the mouse: asking for full screen uses up the click
 }
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement) { if (screen === 'pause') go(null); return; }
@@ -172,9 +180,12 @@ document.addEventListener('mousemove', (e) => {
   game.look(e.movementX, e.movementY);
 });
 addEventListener('wheel', () => { if (playing()) input.swap = 2; }, { passive: true });
+// Ctrl+W closes the tab, and W is held all game with Ctrl right under Shift. No page may block that, but it may ask first.
+addEventListener('beforeunload', (e) => { if (game && !game.ended) { keys.clear(); input.fire = false; e.preventDefault(); } });
 addEventListener('keydown', (e) => {
   if (e.target.matches?.('input')) return;
   if (playing()) {
+    if (e.ctrlKey || e.metaKey) e.preventDefault();                              // save, bookmark and reload windows would cover the game
     if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
     keys.add(e.code);

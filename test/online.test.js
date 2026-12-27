@@ -2,6 +2,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import WebSocket from 'ws';
 import { newBody } from '../shared/player.js';
 
@@ -30,6 +31,20 @@ async function room(n) {
   return { code, all };
 }
 const close = (l) => l.forEach((c) => c.ws.close());
+
+// The page's own connection, so these rounds run the code people really play with.
+async function page() {
+  const src = await readFile(new URL('../public/js/net.js', import.meta.url), 'utf8'), shared = new URL('../shared/', import.meta.url).href;
+  const { Online } = await import('data:text/javascript,' + encodeURIComponent(src.replaceAll("'/shared/", `'${shared}`)));
+  globalThis.WebSocket = WebSocket; globalThis.location = { protocol: 'http:', host: `127.0.0.1:${PORT}` };
+  const c = { log: [], wait: [] };
+  c.line = new Online((m) => { c.log.push(m); c.wait = c.wait.filter((w) => !(w.f(m) && (w.r(m), true))); }, () => {});
+  c.ws = c.line; c.send = (m) => c.line.send(m); c.act = (s) => c.line.tick([s, 0, 0, 0, 0, 0, 0]);
+  c.next = (f, ms = 4000) => new Promise((r, x) => { const t = setTimeout(() => x(new Error('timed out waiting for ' + f)), ms); c.wait.push({ f, r: (m) => { clearTimeout(t); r(m); } }); });
+  return c;
+}
+const joins = async (code) => { const c = await client(), j = c.next((m) => m.k === 'room'); c.send({ k: 'join', name: 'Friend', code }); await j; return c; };
+const starts = async (host) => { const s = host.next((m) => m.k === 'start'); host.send({ k: 'start' }); return s; };
 
 test('five can join a room, a sixth cannot', async () => {
   const { code, all } = await room(5), six = await client(), e = six.next((m) => m.k === 'err');
@@ -61,15 +76,38 @@ test('two magazines unless the host asks for unlimited ammo', async () => {
   const set = c.next((m) => m.k === 'room' && m.set.unlimited); all[0].send({ k: 'set', set: { unlimited: true } }); await set;
   assert.equal(await spare(), 1); close([all[0], c]);
 });
+test('a command left over from one round cannot freeze anyone in the next', async () => {
+  const me = await page(), r = me.next((m) => m.k === 'room'); me.send({ k: 'create', name: 'Me' }); const { code } = await r;
+  let friend = await joins(code); await starts(me);
+  const heard = me.next((m) => m.k === 's' && m.ack === 901); for (const s of [900, 901, 902]) me.act(s); await heard;   // 902 is still waiting for a partner
+  const over = me.next((m) => m.k === 'room' && !m.playing); friend.ws.close(); await over;
+  friend = await joins(code); await starts(me);
+  const obeyed = me.next((m) => m.k === 's' && m.ack === 2); me.act(1); me.act(2); await obeyed;
+  close([me, friend]);
+});
+test('commands that arrive after their round is over are ignored', async () => {
+  const { code, all: [host, first] } = await room(2), old = await starts(host), cmd = (r, s) => host.send({ k: 'c', r, c: [[s, 0, 0, 0, 0, 0, 0]] });
+  const over = host.next((m) => m.k === 'room' && !m.playing); first.ws.close(); await over;
+  const friend = await joins(code), now = await starts(host); assert.notEqual(old.seed, now.seed);
+  const obeyed = host.next((m) => m.k === 's' && m.ack === 1); cmd(old.seed, 5000); cmd(now.seed, 1); await obeyed;
+  close([host, friend]);
+});
+test('a stalled connection may catch up, but a flood is cut off', async () => {
+  const { all: [host, friend] } = await room(2), { seed } = await starts(host); let cut = null; host.ws.on('close', (c) => { cut = c; });
+  const burst = (n, from) => { for (let i = 0; i < n; i++) host.send({ k: 'c', r: seed, c: [[from + i, 0, 0, 0, 0, 0, 0]] }); };
+  const caught = host.next((m) => m.k === 's' && m.ack >= 500); burst(500, 1); await caught; assert.equal(cut, null);
+  burst(5000, 501); for (let i = 0; i < 40 && cut === null; i++) await new Promise((r) => setTimeout(r, 50)); assert.equal(cut, 1008);
+  close([friend]);
+});
 test('files outside the game folders are not served', async () => {
   for (const p of ['/../server.js', '/shared/..%2f..%2fserver.js', '/shared/%2e%2e/package.json', '/package.json', '/three/../../../package.json']) assert.equal((await fetch(`http://127.0.0.1:${PORT}${p}`)).status, 404, p);
   assert.equal((await fetch(`http://127.0.0.1:${PORT}/`)).status, 200);
 });
 test('malformed messages cannot take the server down', async () => {
   const evil = { toString: 1, valueOf: 1 }, { all } = await room(1);
-  all[0].send({ k: 'set', set: { bots: 1 } }); const go = all[0].next((m) => m.k === 'start'); all[0].send({ k: 'start' }); await go;
+  all[0].send({ k: 'set', set: { bots: 1 } }); const { seed } = await starts(all[0]);
   for (const bad of ['{', 'null', '[]', '"x"', '7', JSON.stringify({ k: 'ping', t: evil }), JSON.stringify({ k: 'create', name: evil }), JSON.stringify({ k: 'join', code: evil }), JSON.stringify({ k: 'set', set: evil })]) { const c = await client(); c.ws.send(bad); await new Promise((r) => setTimeout(r, 40)); c.ws.close(); }
-  all[0].send({ k: 'c', c: [[evil, evil, evil, evil, evil, evil, evil]] }); all[0].send({ k: 'c', c: evil });
+  all[0].send({ k: 'c', r: seed, c: [[evil, evil, evil, evil, evil, evil, evil]] }); all[0].send({ k: 'c', r: seed, c: evil }); all[0].send({ k: 'c', r: evil, c: [] });
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(await (await fetch(`http://127.0.0.1:${PORT}/health`)).text(), 'ok'); close(all);
 });

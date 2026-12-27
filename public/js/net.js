@@ -29,11 +29,14 @@ export class Online {
     this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
     this.queue = [];
     this.ws.onopen = () => { for (const m of this.queue) this.ws.send(m); this.queue = null; };
-    this.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.k === 'pong') this.rtt = performance.now() - m.t; else onmsg(m); };
+    this.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.k === 'pong') this.rtt = performance.now() - m.t; else { if (m.k === 'start') this.begin(m.seed); onmsg(m); } };
     this.ws.onclose = () => { clearInterval(this.pinger); if (!this.closed) onclose(); };
     this.pinger = setInterval(() => this.send({ k: 'ping', t: performance.now() }), 2000);
   }
+  // The connection outlives a round, and numbering starts again with each one. A command left over from the last
+  // round has a high number, and the server would then ignore every new command until the count caught up with it.
+  begin(round) { this.round = round; this.out = []; }
   send(m) { const s = JSON.stringify(m); if (this.queue) this.queue.push(s); else if (this.ws.readyState === 1) this.ws.send(s); }
-  tick(cmd) { if (cmd) this.out.push(cmd); if (this.out.length >= 2) { this.send({ k: 'c', c: this.out }); this.out = []; } }
+  tick(cmd) { if (cmd) this.out.push(cmd); if (this.out.length >= 2) { this.send({ k: 'c', r: this.round, c: this.out }); this.out = []; } }
   close() { this.closed = true; clearInterval(this.pinger); this.ws.close(); }
 }

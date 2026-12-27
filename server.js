@@ -146,23 +146,31 @@ class Room {
   }
 }
 
+// Someone playing sends about 31 messages a second. After a stall they all land at once, so allow half a minute of them.
+const BURST = 1000;
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 });
 wss.on('connection', (ws) => {
   if (wss.clients.size > MAX_SOCKETS) return ws.close(1013, 'server full');
-  ws.name = 'Soldier'; ws.room = null; ws.pid = -1; ws.alive = true; ws.budget = 200;
+  ws.name = 'Soldier'; ws.room = null; ws.pid = -1; ws.alive = true; ws.budget = BURST;
   ws.on('pong', () => { ws.alive = true; });
   ws.on('error', () => {});
-  ws.on('close', () => ws.room?.leave(ws));
+  ws.on('close', (code) => {
+    if (ws.room?.match && ws.pid >= 0) console.log(`A player left mid-round (code ${code}).`);   // 1001: page closed, 1005: left the round, 1006: connection lost
+    ws.room?.leave(ws);
+  });
+  const cut = (why, e) => { console.warn(`Cut a player off: ${why}.`, e ?? ''); ws.close(1008, why); };
   ws.on('message', (raw) => {
-    if (--ws.budget < 0) return ws.close(1008, 'too many messages');
-    try { handle(raw); } catch { ws.close(1008, 'bad message'); }   // nothing one person sends may stop everyone else's round
+    if (ws.readyState !== 1) return;                                // already being cut off
+    if (--ws.budget < 0) return cut('too many messages');
+    try { handle(raw); } catch (e) { cut('bad message', e); }   // nothing one person sends may stop everyone else's round
   });
   const handle = (raw) => {
     let m;
     try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m !== 'object') return;
     const err = (t) => ws.send(JSON.stringify({ k: 'err', m: t }));
-    if (m.k === 'c') { if (ws.room?.match && ws.pid >= 0) ws.room.match.input(ws.pid, m.c); }
+    // r says which round a command is for. Pages opened before r existed leave it out.
+    if (m.k === 'c') { const now = ws.room?.match; if (now && ws.pid >= 0 && (m.r ?? now.seed) === now.seed) now.input(ws.pid, m.c); }
     else if (m.k === 'ping') ws.send(JSON.stringify({ k: 'pong', t: Number(m.t) || 0 }));
     else if (m.k === 'create') {
       if (rooms.size >= MAX_ROOMS) return err('The server is full. Try again in a minute.');
@@ -186,14 +194,14 @@ wss.on('connection', (ws) => {
 });
 
 setInterval(() => { const now = performance.now(); for (const r of rooms.values()) { try { r.update(now); } catch (e) { console.error(e); r.match = null; r.people.forEach((p) => p.close(1011, 'round failed')); } } }, 5);
-setInterval(() => { for (const ws of wss.clients) ws.budget = Math.min(200, ws.budget + 90); }, 1000);
+setInterval(() => { for (const ws of wss.clients) ws.budget = Math.min(BURST, ws.budget + 90); }, 1000);
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.alive) { ws.terminate(); continue; }
     ws.alive = false;
     ws.ping();
   }
-}, 10000);
+}, 15000);                                        // so a stall of up to 15 seconds never costs anyone the round
 
 server.on('error', (e) => {
   console.error(e.code === 'EADDRINUSE'

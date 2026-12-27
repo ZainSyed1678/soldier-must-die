@@ -45,6 +45,8 @@ Then open http://localhost:8080. It needs Node.js 20 or newer and a desktop brow
 | Click, as a ghost | Point someone out to Hod |
 | E, as a ghost | Fake footsteps |
 
+Ctrl+W closes a browser tab, and it is easy to hit while running. The game asks before it closes mid-round. In Chrome and Edge, turning on **Full screen** in Settings stops the shortcut altogether.
+
 ## Changing the game
 
 Every number that shapes a round is in `shared/constants.js`: speeds, sight and hearing distances, stamina, ammo, damage, the ghosts' and Hod's timings, bell timing and maze size. The same rules run on the server and in the browser, so edit them once.
