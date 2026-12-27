@@ -4,7 +4,11 @@ A first-person maze shooter for one to five players. Get out of the dark within 
 
 ## Play
 
-On Windows, double-click **Play Soldier Must Die.bat**. Anywhere else:
+**In your browser: https://soldier-must-die.onrender.com**
+
+The online server sleeps when nobody has visited for about 15 minutes. The first visit after that can take a minute to load.
+
+To run it on your own computer on Windows, double-click **Play Soldier Must Die.bat**. Anywhere else:
 
 ```
 npm install
@@ -15,7 +19,7 @@ Then open http://localhost:8080. It needs Node.js 20 or newer and a desktop brow
 
 **With friends on the same network:** choose *Play with friends*, create a room and press *Copy link*. The computer that started the game has to stay on. If Windows asks about network access for Node.js, allow it on private networks, or friends will not be able to connect.
 
-**Over the internet:** run it on any host that supports Node.js and WebSockets. It reads `PORT` and `HOST`, and answers `/health`.
+**Hosting your own copy:** any host that supports Node.js and WebSockets will do. Build with `npm ci --omit=dev`, start with `npm start`, and set `NODE_ENV=production`. It reads `PORT` and `HOST`, `MAX_ROOMS` limits how many rooms can be open, and `/health` answers health checks.
 
 ## Controls
 
