@@ -881,7 +881,7 @@ async function showFilm(which, then, from = 0) {
     if (!film) { const Kind = await FILMS[which](), f = await Kind.load(view, { calm: matchMedia('(prefers-reduced-motion: reduce)').matches, tell: (t) => { line.textContent = t; }, wanted: () => reel === mine }); if (f) { film = f; film.which = which; } }
   } catch (e) { console.error(e); if (reel === mine) leaveFilm(then); return; }
   if (reel !== mine) return;
-  saved[which] = '1'; save(); $('ending-go').hidden = saved.ending !== '1'; line.textContent = ''; el.classList.remove('wait'); $('film-pause').hidden = false; $('film-pause').textContent = 'Pause'; $('film-pause').focus({ focusVisible: false, preventScroll: true });
+  saved[which] = '1'; save(); line.textContent = ''; el.classList.remove('wait'); $('film-pause').hidden = false; $('film-pause').textContent = 'Pause'; $('film-pause').focus({ focusVisible: false, preventScroll: true });
   A.unlock(); film.start(A, saved.bright, from); mine.live = true; stillT = 0;
 }
 function runFilm(dt) {
@@ -902,7 +902,7 @@ function toResults() { drone?.fade(0.02, 1); bed?.fade(0.12, 1); go('end'); }
 function toMenu() { drone?.fade(0.14, 1); bed?.fade(0.2, 1); go('menu'); }
 function dropFilm() { endReel(); film?.dispose(); film = null; }
 function pauseFilm(on) { if (!reel?.live || reel.over) return; film.paused = on; film.tick(0); $('film-pause').textContent = on ? 'Play' : 'Pause'; }
-$('film-go').onclick = () => showFilm('story', toMenu); $('ending-go').onclick = () => showFilm('ending', toMenu); $('ending-go').hidden = saved.ending !== '1'; $('film-skip').onclick = () => leaveFilm(reel.then); $('film-pause').onclick = () => pauseFilm(!film.paused);
+$('film-go').onclick = () => showFilm('story', toMenu); $('ending-go').onclick = () => showFilm('ending', toMenu); $('film-skip').onclick = () => leaveFilm(reel.then); $('film-pause').onclick = () => pauseFilm(!film.paused);
 $('film-enter').onclick = () => leaveFilm(reel.which === 'ending' ? reel.then : startSolo); $('film-again').onclick = () => { const { which, then } = reel; film.stop(); showFilm(which, then); }; $('film-menu').onclick = () => leaveFilm(toMenu);
 addEventListener('pointermove', () => { stillT = 0; }); addEventListener('keydown', (e) => { stillT = 0; if (reel && e.code === 'Space' && !e.repeat && !e.target.closest?.('button')) pauseFilm(!film?.paused); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseFilm(true); });
