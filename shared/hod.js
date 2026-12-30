@@ -1,7 +1,7 @@
-// Hod. It has eyes only for the light in its own mouth, so the dead have to tell it where to go.
+// Hod. A beast that keeps to itself until the dead tell it where to go.
 // After a call it knows where its prey is for a while; after that it hunts what it can see.
-import { TICK, HOD, SEE, N } from './constants.js';
-import { clear, cellOf, centerOf, distField } from './maze.js';
+import { TICK, HOD, SEE } from './constants.js';
+import { clear, distField } from './maze.js';
 import { Mover } from './monster.js';
 
 const TURN = 9;                                     // corners do not slow it down much
@@ -13,7 +13,22 @@ export class Hod extends Mover {
     this.prey = -1;                                 // who it is after
     this.marked = -1; this.track = 0;               // who it was told about, and for how much longer it knows
     this.boost = 0;
+    this.legs = 0;                                  // bullets in the legs since it last sat down
   }
+
+  // Five in the legs and it sits down. When it gets up it goes for whoever it was after, or for whoever shot it.
+  hit(dmg, leg, by) {
+    super.hit(dmg);
+    if (!leg || ['rise', 'eat', 'sit', 'reel'].includes(this.state) || ++this.legs < HOD.legs) return;
+    this.legs = 0;
+    const { m } = this, q = m.players[this.prey];
+    this.prey = q && q.alive && !q.out ? q.id : by;
+    this.state = 'sit';
+    this.timer = HOD.sit;
+    m.emit({ e: 'sit', x: this.x, z: this.z }, { x: this.x, z: this.z, r: 20 });
+  }
+
+  reel() { this.state = 'reel'; this.goal ||= { x: this.x, z: this.z }; }
 
   call(p, by) {
     const first = !this.awake;
@@ -22,19 +37,24 @@ export class Hod extends Mover {
     this.m.emit({ e: 'hod', x: this.x, z: this.z, to: p.id, by, first: first ? 1 : 0 });
   }
 
+  // The siren brings it in, called or not.
+  lure(x, z) {
+    if (!this.awake) { this.appear(this.m.living(), 9); this.state = 'rise'; this.timer = HOD.rise; this.m.emit({ e: 'hod', x: this.x, z: this.z, to: -1, by: -1, first: 1 }); }
+    this.lured = { x, z };
+    if (this.state === 'roam') this.roam();
+  }
+
   // The one it was sent after, or else the nearest living thing it can see.
   look() {
     const { m } = this, q = m.players[this.marked];
-    if (this.track > 0 && q && q.alive && !q.out) return q;
+    if (this.track > 0 && q && q.alive && !q.out && !q.safe) return q;
     let best = null, near = SEE;
-    for (const p of m.living()) {
+    for (const p of m.prey()) {
       const d = this.to(p.body);
       if (d < near && clear(m.maze, this.x, this.z, p.body.x, p.body.z)) { near = d; best = p; }
     }
     return best;
   }
-
-  to(o) { return Math.hypot(o.x - this.x, o.z - this.z); }
 
   tick() {
     if (!this.awake) return;
@@ -42,8 +62,16 @@ export class Hod extends Mover {
     this.speed = 0;
     this.timer -= TICK;
     this.slow = Math.max(0, this.slow - TICK);
+    if (this.shoved()) return;
+    if (this.state === 'reel') this.state = 'hunt';   // straight back to where it was going
     if (this.state === 'rise' || this.state === 'eat') {
       if (this.timer <= 0) this.roam();
+      return;
+    }
+    if (this.state === 'sit') {
+      if (this.timer > 0) return;
+      if (this.track <= 0) { this.marked = this.prey; this.track = HOD.track / 3; }   // it did not forget
+      this.state = 'hunt'; this.path = null; this.goal ||= { x: this.x, z: this.z };
       return;
     }
     this.track = Math.max(0, this.track - TICK);
@@ -59,6 +87,7 @@ export class Hod extends Mover {
     }
 
     const p = this.look();
+    if (!p && this.state === 'hunt' && m.players[this.prey]?.safe) { this.track = this.boost = 0; this.roam(); }      // not while they are with Varman
     if (p) {
       if (this.state !== 'hunt' || this.prey !== p.id) this.path = null;
       this.state = 'hunt'; this.prey = p.id; this.goal = { x: p.body.x, z: p.body.z };
@@ -77,16 +106,17 @@ export class Hod extends Mover {
   }
 
   roam() {
-    const { m } = this, mine = distField(m.maze, cellOf(this.x, this.z)), far = [];
-    for (let c = 0; c < N * N; c++) if (mine[c] >= 4 && mine[c] <= 12) far.push(c);
+    if (this.lured) { this.goal = this.lured; this.lured = null; this.state = 'hunt'; this.prey = -1; this.path = null; return; }
+    const { m } = this, mine = distField(m.maze, m.maze.cellOf(this.x, this.z)), far = [];
+    for (const c of m.maze.floor) if (mine[c] >= 4 && mine[c] <= 12) far.push(c);
     this.state = 'roam'; this.prey = -1; this.path = null;
-    this.goal = centerOf(far[Math.floor(m.rand() * far.length)]);
+    this.goal = m.maze.centerOf(far[Math.floor(m.rand() * far.length)]);
     this.timer = 16;
   }
 
   strike() {
     const { m } = this, p = m.players[this.prey];
-    const hit = p.alive && !p.out && this.to(p.body) < HOD.hitReach && clear(m.maze, this.x, this.z, p.body.x, p.body.z);
+    const hit = p.alive && !p.out && !p.safe && this.to(p.body) < HOD.hitReach && clear(m.maze, this.x, this.z, p.body.x, p.body.z);
     m.emit({ e: 'claw', x: this.x, z: this.z, hit: hit ? 1 : 0 }, { x: this.x, z: this.z, r: 15 });
     this.state = 'recover';
     this.timer = HOD.recover;

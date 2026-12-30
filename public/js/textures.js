@@ -117,6 +117,23 @@ export function floorTextures() {
   return { map: toTexture(col, s, s, true), normalMap: normals(hgt, s, s, 2.8), roughnessMap: toTexture(rgh, s, s, false) };
 }
 
+// 6 m of old asphalt after rain: patched, cracked, and smooth where the water stands.
+export function asphaltTextures() {
+  const s = 1024, r = rng(61), big = clouds(s, s, 3, 3, 5, 51), fine = clouds(s, s, 128, 128, 3, 52, 0.75), pud = clouds(s, s, 3, 4, 4, 53, 0.45), patch = clouds(s, s, 5, 5, 3, 54);
+  const mk = marks(s, s, (g) => {
+    g.strokeStyle = '#fff'; g.lineCap = 'round';
+    for (let i = 0; i < 13; i++) { let x = r() * s, y = r() * s, a = r() * 7; g.lineWidth = 1 + r() * 2.4; g.globalAlpha = 0.5 + r() * 0.5; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 18; k++) { a += (r() - 0.5) * 1.3; x += Math.cos(a) * 17; y += Math.sin(a) * 17; g.lineTo(x, y); } g.stroke(); }
+  });
+  const col = new Uint8ClampedArray(s * s * 4), rgh = new Uint8ClampedArray(s * s * 4), hgt = new Float32Array(s * s);
+  for (let i = 0; i < s * s; i++) {
+    const wet = smooth(0.5, 0.62, pud[i]), damp = smooth(0.38, 0.56, pud[i]), tar = smooth(0.6, 0.63, patch[i]), j = i * 4;
+    let c = 0.23 + (fine[i] - 0.5) * 0.34 + (big[i] - 0.5) * 0.16; c *= (1 - tar * 0.35) * (1 - mk[i] * 0.6) * (1 - damp * 0.42);
+    col[j] = c * 255; col[j + 1] = c * 0.99 * 255; col[j + 2] = c * 1.01 * 255; col[j + 3] = 255;
+    hgt[i] = (fine[i] * 0.9 - mk[i] * 0.6 + tar * 0.15) * (1 - wet * 0.93); rgh[j + 1] = (0.78 - damp * 0.3 - wet * 0.42) * 255; rgh[j + 3] = 255;
+  }
+  return { map: toTexture(col, s, s, true), normalMap: normals(hgt, s, s, 2.2), roughnessMap: toTexture(rgh, s, s, false) };
+}
+
 // Lichen, rust and moss along the wall tops.
 export function capTexture() {
   const s = 512, a = clouds(s, s, 5, 5, 5, 31, 0.6), b = clouds(s, s, 70, 70, 3, 32, 0.7), c = clouds(s, s, 14, 14, 4, 33), col = new Uint8ClampedArray(s * s * 4);

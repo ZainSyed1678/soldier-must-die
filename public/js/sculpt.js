@@ -6,6 +6,8 @@ export const cap = (bone, a, b, ra, rb = ra, mat = 0, k = 0.03) => ({ t: 0, bone
 export const ell = (bone, c, r, mat = 0, k = 0.03) => ({ t: 1, bone, c, r, mat, k });
 export const box = (bone, c, h, round = 0.02, mat = 0, k = 0.015) => ({ t: 2, bone, c, h, round, mat, k });
 export const cut = (p) => ({ ...p, sub: true });
+// How deep inside an ellipsoid: under 1 is inside. For painting the walls of something cut out, where every shape around it is nearer.
+export const within = (c, r, x, y, z) => Math.hypot((x - c[0]) / r[0], (y - c[1]) / r[1], (z - c[2]) / r[2]);
 
 function dist(p, x, y, z) {
   if (p.t === 0) {
@@ -138,6 +140,31 @@ export function sculpt({ prims, min, max, res, paint, bump, bones }) {
   }
   g.setIndex(idx);
   g.computeBoundingSphere();
+  return g;
+}
+
+// Bent, tapering tubes in one mesh: claws, horns, teeth. Each is a list of [x, y, z, radius].
+// paint(k, dir, out, which) gets how far along it is, 0..1, and which way that side faces.
+export function tubes(list, sides, paint) {
+  const pos = [], nor = [], col = [], idx = [], out = [0, 0, 0], u = new THREE.Vector3(), v = new THREE.Vector3(), t = new THREE.Vector3(), d = new THREE.Vector3();
+  list.forEach((p, which) => {
+    u.set(0.31, 0.17, 0.93);
+    p.forEach((c, i) => {
+      const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)], at = pos.length / 3;
+      t.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+      u.addScaledVector(t, -u.dot(t)).normalize(); v.crossVectors(t, u);
+      for (let k = 0; k < sides; k++) {
+        const q = (k / sides) * Math.PI * 2;
+        d.copy(u).multiplyScalar(Math.cos(q)).addScaledVector(v, Math.sin(q));
+        pos.push(c[0] + d.x * c[3], c[1] + d.y * c[3], c[2] + d.z * c[3]); nor.push(d.x, d.y, d.z);
+        paint(i / (p.length - 1), d, out, which); col.push(...out);
+        if (i) { const n = (k + 1) % sides; idx.push(at + k - sides, at + n - sides, at + k, at + n - sides, at + n, at + k); }
+      }
+    });
+  });
+  const g = new THREE.BufferGeometry();
+  for (const [name, data] of [['position', pos], ['normal', nor], ['color', col]]) g.setAttribute(name, new THREE.Float32BufferAttribute(data, 3));
+  g.setIndex(idx);
   return g;
 }
 

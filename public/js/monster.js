@@ -212,7 +212,6 @@ export class MonsterModel {
     this.hip = V(); this.legs = [[V(), V()], [V(), V()]];
     this.time = 0; this.lift = 0.44; this.pitch = 0; this.roll = 0; this.head = [0, 0, 0]; this.jaw = 0.1;
     this.raise = 0; this.fresh = true; this.strikeT = 9;
-    this.onHand = null;                           // called when a hand slaps the floor
     this.group.visible = false;
   }
 
@@ -245,7 +244,6 @@ export class MonsterModel {
       if (h.t < 1) {
         h.t = Math.min(1, h.t + dt * rate);
         h.p.lerpVectors(h.from, h.to, h.t).setY(0.07 + Math.sin(h.t * Math.PI) * 0.16);
-        if (h.t === 1 && this.onHand) this.onHand(h.p, speed);
         return;
       }
       t1.set(x, 0, z).addScaledVector(right, 0.27 * h.s);
@@ -265,11 +263,12 @@ export class MonsterModel {
     if (state === 'feed') { lift = 0.34 + Math.abs(Math.sin(T * 5)) * 0.04; pitch = 0.35; }
     if (state === 'rise') { lift = 0.3 + Math.sin(T * 13) * 0.015; pitch = 0.2; }
     if (state === 'windup') { lift = 0.56; pitch = -0.38; }
+    if (state === 'stagger') { lift = 0.27 + Math.sin(T * 11) * 0.02; pitch = 0.3; }
     if (this.strikeT < 0.18) { lift = 0.36; pitch = 0.5; }
     if (hunting) lift += Math.sin(this.hands[0].t * Math.PI) * 0.045 + Math.sin(this.hands[1].t * Math.PI) * 0.045;
     this.lift = damp(this.lift, lift, 14, dt);
     this.pitch = damp(this.pitch, pitch, 13, dt);
-    this.roll = damp(this.roll, pull * Math.min(0.2, 0.05 + speed * 0.045), 12, dt);
+    this.roll = damp(this.roll, state === 'stagger' ? Math.sin(T * 7) * 0.45 : pull * Math.min(0.2, 0.05 + speed * 0.045), 12, dt);
     g.position.set(x, 0, z);
     g.rotation.set(0, 0, 0);
     b.chest.position.set(0, this.lift, 0);
@@ -336,6 +335,7 @@ export class MonsterModel {
     if (hunting) { hy = Math.sin(T * 6) * 0.1; hr = this.roll * -1.2; jaw = 0.34 + Math.sin(T * 17) * 0.07; hp = -0.1; }
     if (state === 'windup' || striking) { hy = 0; hr = 0.25; jaw = 0.5; hp = -0.1; }
     if (state === 'rise') { hy = Math.sin(T * 9) * 0.3; jaw = 0.55; hp = -0.5; }
+    if (state === 'stagger') { hy = Math.sin(T * 13) * 0.7; hr = Math.sin(T * 9) * 0.7; hp = 0.35; jaw = 0.6; }
     if (state === 'feed') { hy = Math.sin(T * 8) * 0.3; hp = 0.5; jaw = 0.2 + Math.sin(T * 14) * 0.2; }
     this.head[0] = damp(this.head[0], hp + this.pitch * 0.7, 10, dt);
     this.head[1] = damp(this.head[1], hy + twitch, 9, dt);

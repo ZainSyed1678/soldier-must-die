@@ -1,13 +1,13 @@
 // Builds the maze you walk through: walls, paving, overgrowth, night sky, exit gate and the rifle.
 import * as THREE from 'three';
-import { N, CELL, SIZE, WALL_H, WALL_T, COLORS } from '/shared/constants.js';
+import { CELL, WALL_H, WALL_T, COLORS, K_SABBAL, K_GROUT, K_BULLETS } from '/shared/constants.js';
 import { rng, DX, DZ } from '/shared/maze.js';
 import * as T from './textures.js';
-import { heldGun } from './soldier.js';
+import { heldGun, heldSabbal, heldGrout, looseBullets, bake } from './soldier.js';
 
 let tex = null;
 export function warmTextures() {
-  if (!tex) tex = { wall: T.wallTextures(), floor: T.floorTextures(), ground: T.groundTexture(), cap: T.capTexture(), leaf: T.leafTexture(), glow: T.glowTexture() };
+  if (!tex) tex = { wall: T.wallTextures(), floor: T.floorTextures(), ground: T.groundTexture(), cap: T.capTexture(), leaf: T.leafTexture(), glow: T.glowTexture(), mirror: Object.assign(new THREE.TextureLoader().load('/img/mirror.png'), { colorSpace: THREE.SRGBColorSpace, anisotropy: 8 }) };
   return tex;
 }
 
@@ -15,9 +15,11 @@ export function warmTextures() {
 const NIGHT = { fog: new THREE.Color(0x010204), dens: 0.055, moon: new THREE.Color(0x7f9cc8), moonI: 0.012, skyC: new THREE.Color(0x2a3a55), gndC: new THREE.Color(0x0c0e10), hemi: 0.004, top: new THREE.Color(0x010204), low: new THREE.Color(0x020306), stars: 0.16 };
 const DAWN = { fog: new THREE.Color(0x9fb0b8), dens: 0.0008, moon: new THREE.Color(0xffdcb0), moonI: 4.2, skyC: new THREE.Color(0xb9d0e4), gndC: new THREE.Color(0x6a6250), hemi: 2.3, top: new THREE.Color(0x7fa0c0), low: new THREE.Color(0xe8d2b8) };
 
+const shaded = (o) => { if (o.isMesh && o.material.isMeshStandardMaterial) o.receiveShadow = true; };       // gunfire behind a wall must not light what is in front of it
+
 export class World {
   constructor(maze) {
-    const t = warmTextures();
+    const t = warmTextures(), SIZE = maze.size;
     this.maze = maze;
     this.group = new THREE.Group();
     this.scene = null;
@@ -41,8 +43,9 @@ export class World {
     this.wallMat = new THREE.MeshStandardMaterial({ ...t.wall, normalScale: new THREE.Vector2(1, 1) });
     this.capMat = new THREE.MeshStandardMaterial({ map: t.cap, roughness: 1 });
     this.floorMat = new THREE.MeshStandardMaterial({ ...t.floor, vertexColors: true });
-    this.group.add(this.makeWalls(), this.makeFloor(), this.makeOutside(), this.makeLeaves(), this.makeGate());
-    maze.items.forEach((it, i) => this.addItem(i, it.x, it.z, it.rot));
+    this.group.add(this.makeWalls(), this.makeFloor(), this.makeOutside(), this.makeLeaves(), this.makeGate(), this.makeDoors(), this.makeMirrors());
+    maze.items.forEach((it, i) => this.addItem(i, it.x, it.z, it.rot, it.k));
+    this.group.traverse(shaded);
   }
 
   keep(o) { this.trash.push(o); return o; }
@@ -74,7 +77,9 @@ export class World {
       uv.push(ua, y0 / H, ub, y0 / H, ub, y1 / H, ua, y1 / H);
       idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
     };
-    this.maze.boxes.forEach(([x0, z0, x1, z1], k) => {
+    this.maze.boxes.forEach((b, k) => {
+      if (b === this.maze.gate) return;
+      let [x0, z0, x1, z1] = b;
       // Ends sit flush with the face of the wall they meet. A hair shorter, and the two stop flickering.
       if (x1 - x0 > z1 - z0) { x0 += 0.003; x1 -= 0.003; } else { z0 += 0.003; z1 -= 0.003; }
       const o = (k * 0.37) % 1, u = (v) => v / 6.4 + o;
@@ -105,14 +110,13 @@ export class World {
   }
 
   makeFloor() {                                    // dark, soft corners where paving meets wall
-    const seg = N * 9, g = this.keep(new THREE.PlaneGeometry(SIZE + WALL_T, SIZE + WALL_T, seg, seg).rotateX(-Math.PI / 2).translate(SIZE / 2, 0, SIZE / 2));
+    const { size: SIZE, n } = this.maze, seg = n * 9, g = this.keep(new THREE.PlaneGeometry(SIZE + WALL_T, SIZE + WALL_T, seg, seg).rotateX(-Math.PI / 2).translate(SIZE / 2, 0, SIZE / 2));
     const p = g.attributes.position, uv = g.attributes.uv, col = new Float32Array(p.count * 3);
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), z = p.getZ(i);
       uv.setXY(i, x / 4, z / 4);
-      const cx = Math.min(N - 1, Math.max(0, Math.floor(x / CELL))), cz = Math.min(N - 1, Math.max(0, Math.floor(z / CELL)));
       let d = 9;
-      for (const b of this.maze.near[cz * N + cx]) d = Math.min(d, Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3])));
+      for (const b of this.maze.near[this.maze.cellOf(x, z)]) if (b !== this.maze.gate) d = Math.min(d, Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3])));
       const a = 0.42 + 0.58 * Math.min(1, d / 0.75);
       col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = a;
     }
@@ -122,7 +126,7 @@ export class World {
   }
 
   makeOutside() {
-    const t = tex.ground; t.repeat.set(1, 1);
+    const { size: SIZE } = this.maze, t = tex.ground; t.repeat.set(1, 1);
     const g = this.keep(new THREE.PlaneGeometry(SIZE + 280, SIZE + 280).rotateX(-Math.PI / 2)), uv = g.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 58, uv.getY(i) * 58);
     const m = new THREE.Mesh(g, this.keep(new THREE.MeshStandardMaterial({ map: t, roughness: 1 })));
@@ -131,9 +135,9 @@ export class World {
   }
 
   makeLeaves() {                                   // the thicket pressing in on every side
-    const r = rng(this.maze.seed ^ 0x77), { exit } = this.maze, quads = 5, spots = [];
+    const r = rng(this.maze.seed ^ 0x77), { exit, size: SIZE, n } = this.maze, quads = 5, spots = [], many = (c) => Math.round((c * n) / 17);
     const ox = DX[exit.dir], oz = DZ[exit.dir];
-    for (let i = 0; i < 620; i++) {
+    for (let i = 0; i < many(620); i++) {
       const side = r.int(4), a = r.range(-8, SIZE + 8), d = 1.1 + Math.pow(r(), 1.4) * 11;
       const x = side === 0 ? -d : side === 1 ? SIZE + d : a, z = side === 2 ? -d : side === 3 ? SIZE + d : a;
       const ex = x - exit.x, ez = z - exit.z, along = ex * ox + ez * oz, across = Math.abs(ex * oz + ez * ox);
@@ -141,11 +145,11 @@ export class World {
       const s = r.range(1.5, 3.1) + d * 0.12;
       spots.push([x, s * r.range(0.42, 1.15), z, s]);
     }
-    for (let i = 0; i < 520; i++) {                // deeper woods, mostly for the view from above
+    for (let i = 0; i < many(520); i++) {                // deeper woods, mostly for the view from above
       const side = r.int(4), a = r.range(-62, SIZE + 62), d = r.range(11, 62), x = side === 0 ? -d : side === 1 ? SIZE + d : a, z = side === 2 ? -d : side === 3 ? SIZE + d : a;
       const s = r.range(4, 7.5); spots.push([x, s * 0.5, z, s]);
     }
-    for (let i = 0; i < 46; i++) {                 // creepers spilling over the outer wall
+    for (let i = 0; i < many(46); i++) {                 // creepers spilling over the outer wall
       const side = r.int(4), a = r.range(1, SIZE - 1), x = side === 0 ? 0 : side === 1 ? SIZE : a, z = side === 2 ? 0 : side === 3 ? SIZE : a;
       if (Math.hypot(x - exit.x, z - exit.z) < 3) continue;
       spots.push([x, WALL_H + 0.05, z, r.range(0.7, 1.35)]);
@@ -194,17 +198,78 @@ export class World {
     return g;
   }
 
-  addItem(i, x, z, rot) {                          // a rifle lit by a green chemlight
-    const g = new THREE.Group(), gun = heldGun(1);
+  // Two steel leaves between the posts, and a beam over them with a lamp for every sack of grout it takes.
+  makeDoors() {
+    const { exit } = this.maze, g = this.doors = new THREE.Group(), W = CELL / 2 - 0.22, H = 2.72, r = rng(9);
+    g.position.set(exit.x, 0, exit.z); g.rotation.y = Math.atan2(DX[exit.dir], DZ[exit.dir]);                // +z leads out
+    const c = document.createElement('canvas'), k = c.getContext('2d'); c.width = 256; c.height = 768;
+    k.fillStyle = '#4a4f50'; k.fillRect(0, 0, 256, 768);
+    for (let i = 0; i < 1500; i++) { const rust = r() < 0.45, v = r(); k.fillStyle = rust ? `rgba(${92 + v * 46},${44 + v * 22},${20 + v * 12},${r() * 0.4})` : `rgba(${20 + v * 80},${22 + v * 80},${24 + v * 80},${r() * 0.3})`; k.fillRect(r() * 256, r() * 768, 1 + r() * 12, 3 + r() * r() * 90); }
+    k.save(); k.beginPath(); k.rect(0, 430, 256, 74); k.clip(); k.fillStyle = '#b08a26'; k.fillRect(0, 430, 256, 74); k.fillStyle = '#16171a'; for (let i = -2; i < 6; i++) { k.beginPath(); k.moveTo(i * 64, 504); k.lineTo(i * 64 + 32, 504); k.lineTo(i * 64 + 106, 430); k.lineTo(i * 64 + 74, 430); k.fill(); } k.restore();
+    for (let i = 0; i < 160; i++) { k.fillStyle = `rgba(60,48,34,${r() * 0.5})`; k.fillRect(r() * 256, 426 + r() * 80, 2 + r() * 16, 2 + r() * 10); }
+    const t = this.keep(new THREE.CanvasTexture(c)); t.colorSpace = THREE.SRGBColorSpace;
+    const sheet = this.keep(new THREE.MeshStandardMaterial({ map: t, metalness: 0.35, roughness: 0.62 })), steel = this.keep(new THREE.MeshStandardMaterial({ color: 0x34383b, metalness: 0.5, roughness: 0.55 }));
+    this.wings = [1, -1].map((s) => {
+      const leaf = new THREE.Group(), add = (w, h, d, x, y, z, m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(-s * x, y, z); leaf.add(o); };
+      add(W - 0.012, H, 0.03, W / 2, H / 2 + 0.03, 0, sheet);
+      for (const y of [0.12, 1.02, 1.95, H - 0.03]) add(W - 0.012, 0.075, 0.085, W / 2, y, 0, steel);
+      for (const x of [0.035, W - 0.04]) add(0.06, H, 0.085, x, H / 2 + 0.03, 0, steel);
+      add(0.05, 0.34, 0.14, W - 0.1, 1.28, 0, steel);
+      const o = bake(leaf); o.children.forEach((m) => { this.keep(m.geometry); m.castShadow = m.receiveShadow = true; }); o.position.x = s * W; g.add(o);
+      return o;
+    });
+    const beam = new THREE.Mesh(this.keep(new THREE.BoxGeometry(CELL - 0.44, 0.42, 0.3)), steel); beam.position.y = 2.98; beam.castShadow = true; g.add(beam);
+    const bulb = this.keep(new THREE.SphereGeometry(0.036, 12, 10)), need = this.need = this.maze.need || 0;
+    this.lamps = Array.from({ length: need }, (_, i) => { const m = this.keep(new THREE.MeshBasicMaterial({ color: 0x2a0605 })), o = new THREE.Mesh(bulb, m); o.position.set((i - (need - 1) / 2) * 0.2, 2.9, -0.155); g.add(o); return m; });
+    this.beacon = this.keep(new THREE.SpriteMaterial({ map: tex.glow, color: 0xff3a22, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    const glow = new THREE.Sprite(this.beacon); glow.position.set(0, 2.9, -0.3); glow.scale.set(1.7, 0.9, 1); g.add(glow);
+    this.pile = Array.from({ length: need }, (_, i) => { const s = heldGrout(), side = i % 2 ? -1 : 1; s.position.set(side * 0.6, Math.floor(i / 2) * 0.12, -0.42); s.rotation.y = side * 0.12 + i * 0.4; s.visible = false; g.add(s); return s; });
+    this.ajar = 0; this.gate = [0, need, 0, 0];
+    return g;
+  }
+  setGate(gate) { this.gate = gate; }               // [grout in it, how much it takes, 0 shut 1 found 2 siren 3 open, seconds of siren left]
+  moveGate(dt, T) {
+    const [n, , state] = this.gate, k = 1 - (this.haze.uniforms.k.value ?? 1);
+    this.lamps.forEach((m, i) => m.color.setRGB(...(state === 3 || i < n ? [0.35, 2.4, 0.7] : [1.5, 0.14, 0.08])));
+    this.pile.forEach((s, i) => { s.visible = i < n; });
+    const flash = 0.5 + 0.5 * Math.sin(T * 9);
+    this.beacon.color.set(state === 3 ? 0x35d070 : state === 2 ? 0xff8a1e : 0xff3a22); this.beacon.opacity = (state === 2 ? 0.25 + 0.75 * flash : state === 3 ? 0.6 : 0.4) * (1 - k);
+    if (state === 3 && this.ajar < 1) this.ajar = Math.min(1, this.ajar + dt / 1.6);
+    const a = this.ajar * this.ajar * (3 - 2 * this.ajar) * 1.95; this.wings[0].rotation.y = a; this.wings[1].rotation.y = -a;
+  }
+
+  makeMirrors() {                                  // cracked glass with a little light behind it, big enough to step through
+    const g = new THREE.Group(), W = 1.36, H = 2.2, geo = this.keep(new THREE.PlaneGeometry(W, H)), shine = this.keep(new THREE.PlaneGeometry(W * 1.9, H * 1.35));
+    this.mirrors = this.maze.mirrors.map((q) => {
+      const m = this.keep(new THREE.MeshStandardMaterial({ map: tex.mirror, alphaTest: 0.5, emissiveMap: tex.mirror, emissive: 0x9fc0ea, emissiveIntensity: 0.3, roughness: 0.35 }));
+      const s = this.keep(new THREE.MeshBasicMaterial({ map: tex.glow, color: 0x3d5a80, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const o = new THREE.Group(); o.add(new THREE.Mesh(shine, s), new THREE.Mesh(geo, m)); o.children[1].position.z = 0.02;
+      o.position.set(q.x - DX[q.dir] * 0.012, H / 2 + 0.1, q.z - DZ[q.dir] * 0.012); o.rotation.y = Math.atan2(-DX[q.dir], -DZ[q.dir]); g.add(o);
+      return { m, s, used: false };
+    });
+    return g;
+  }
+  useMirror(i) { const q = this.mirrors[i]; q.used = true; q.m.emissiveIntensity = 0; q.m.roughness = 1; q.m.color.set(0x8a9099); q.s.opacity = 0; }   // it is only a wall to you now
+
+  addItem(i, x, z, rot, kind) { this.makeItem(i, x, z, rot, kind); this.items[i].traverse(shaded); }
+  makeItem(i, x, z, rot, kind) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z); g.rotation.y = rot; this.items[i] = g; this.group.add(g);
+    const pool = (color, opacity, w, d) => { const p = new THREE.Mesh(POOL, (this.pools ||= {})[color] ||= this.keep(new THREE.MeshBasicMaterial({ map: tex.glow, color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }))); p.position.y = 0.012; p.scale.set(w, 1, d); g.add(p); };
+    if (kind === K_GROUT) { const s = heldGrout(); s.castShadow = true; g.add(s); pool(0x5b6a7c, 0.55, 0.6, 0.55); return; }
+    if (kind === K_BULLETS) { const s = looseBullets(); s.scale.setScalar(1.7); g.add(s); pool(0x9a7a34, 0.4, 0.34, 0.34); return; }
+    if (kind === K_SABBAL) {                       // cold steel, with just enough shine on the floor to find it by
+      const bar = heldSabbal(); bar.position.y = 0.022; g.add(bar);
+      pool(0x8a5a22, 0.42, 0.45, 0.62);
+      return;
+    }
+    g.lit = true;                                  // the rifle: its flashlight is on, and there is a green chemlight beside it
+    const gun = heldGun(1);
     gun.rotation.set(0, 0, Math.PI / 2); gun.position.set(0, 0.035, 0.2); g.add(gun);
     const stick = new THREE.Mesh(STICK, STICK_M); stick.rotation.set(Math.PI / 2, 0, 0.7); stick.position.set(0.26, 0.018, -0.12); g.add(stick);
-    const pool = new THREE.Mesh(POOL, this.poolMat || (this.poolMat = this.keep(new THREE.MeshBasicMaterial({ map: tex.glow, color: 0x2fae48, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }))));
-    pool.position.y = 0.012; g.add(pool);
+    pool(0x2fae48, 0.5, 1, 1);
     const halo = new THREE.Sprite(this.haloMat || (this.haloMat = this.keep(new THREE.SpriteMaterial({ map: tex.glow, color: 0x2a9a40, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }))));
     halo.scale.setScalar(0.85); halo.position.set(0.2, 0.12, -0.1); g.add(halo);
-    g.position.set(x, 0, z); g.rotation.y = rot;
-    this.items[i] = g;
-    this.group.add(g);
   }
 
   takeItem(i) { const g = this.items[i]; if (g) { this.group.remove(g); this.items[i] = null; } }
@@ -221,7 +286,7 @@ export class World {
     this.haze.uniforms.k.value = 1 - k; this.spill.opacity = 0.75 * (1 - k);
   }
 
-  update(dt, cam) { this.sky.position.copy(cam.position); this.haze.uniforms.t.value += dt; }
+  update(dt, cam) { this.sky.position.copy(cam.position); this.haze.uniforms.t.value += dt; const T = this.haze.uniforms.t.value; this.moveGate(dt, T); this.mirrors.forEach((q, i) => { if (!q.used) q.m.emissiveIntensity = 0.3 + Math.sin(T * 1.3 + i * 2) * 0.08; }); }
 
   // Everyone's route, drawn over the wall tops once the round is done.
   drawTrails(end) {

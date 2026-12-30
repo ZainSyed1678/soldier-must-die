@@ -1,7 +1,7 @@
-// All sound is synthesised here at load, then placed in 3D around the listener.
+// Sounds are recordings from the sound folder, or synthesised here at load. Either way they are placed in 3D around the listener.
 import { clear, wallsBetween } from '/shared/maze.js';
 
-let ctx = null, master, dry, wet, ui, duck, buf = {}, listener = { x: 0, z: 0 }, maze = null, volume = 0.8;
+let ctx = null, master, dry, wet, ui, duck, air, entity, buf = {}, listener = { x: 0, z: 0 }, maze = null;
 const SR = 32000, TAU = Math.PI * 2, R = Math.random;
 
 // --- tiny synth kit: every function fills a Float32Array ------------------------------------------
@@ -45,8 +45,8 @@ function voice(sec, pitch, amp, rasp, formants) {  // a ruined throat
 
 export function build() {
   const b = {}, many = (n, f) => Array.from({ length: n }, (_, i) => norm(f(i)));
-  b.step = many(5, () => mix(thump(0.16, 130 + R() * 30, 58, 0.03), gain(band(noise(0.16, 0.002, 0.022), 500, 2600), 1.5), at(gain(band(noise(0.13, 0.02, 0.028), 1800, 7000), 0.42 + R() * 0.3), 0.03 + R() * 0.02)));
-  b.creep = many(4, () => mix(gain(thump(0.2, 90, 50, 0.03), 0.4), gain(band(noise(0.24, 0.05, 0.05), 900, 4200), 0.9)));
+  b.step = many(5, () => mix(gain(thump(0.16, 130 + R() * 30, 58, 0.03), 0.7), gain(band(noise(0.16, 0.002, 0.022), 500, 2600), 2.3), at(gain(band(noise(0.13, 0.02, 0.028), 1800, 7000), 0.42 + R() * 0.3), 0.03 + R() * 0.02)));
+  b.shuffle = many(4, () => mix(gain(thump(0.2, 90, 50, 0.03), 0.4), gain(band(noise(0.24, 0.05, 0.05), 900, 4200), 0.9)));
   b.pistol = many(2, () => mix(drive(mix(gain(noise(0.5, 0.0004, 0.022), 1.6), gain(band(noise(0.5, 0.001, 0.09), 200, 2600), 2.2), gain(thump(0.4, 210, 52, 0.07), 1.5)), 2.6), at(gain(click(2900), 0.3), 0.055)));
   b.rifle = many(3, () => mix(drive(mix(gain(noise(0.42, 0.0003, 0.014), 2.4), gain(band(noise(0.42, 0.001, 0.065), 380, 4600), 2.4), gain(thump(0.3, 280, 66, 0.045), 1.4)), 3), at(gain(click(4100), 0.24), 0.04)));
   b.dry = many(1, () => mix(click(2500), at(gain(click(3600), 0.5), 0.012)));
@@ -69,9 +69,6 @@ export function build() {
   b.bell = [norm(mix(toll(196, 5), gain(band(noise(0.1, 0.001, 0.02), 900, 4000), 1.2), gain(thump(0.3, 160, 90, 0.05), 0.8)), 0.95)];
 
   // The crawler.
-  b.drag = many(3, () => mix(gain(band(noise(0.5, 0.12, 0.13), 120, 900, 2), 6), gain(band(noise(0.45, 0.1, 0.1), 1500, 4800), 0.28)));
-  b.slap = many(3, () => mix(thump(0.12, 150, 66, 0.02), gain(band(noise(0.12, 0.001, 0.016), 500, 3400), 1.3)));
-  b.scrape = many(2, () => reson(mix(band(noise(0.42, 0.05, 0.13), 1500, 7000), gain(click(2100, 0.03), 0.4)), 2700, 5, 1.6));
   b.breath = [norm(loop(make(5.2, (d) => {
     const v = voice(5.2, (t) => 47 + Math.sin(t * 2.1) * 9, (t) => { const p = (t / 1.6) % 1; return p < 0.42 ? Math.sin((p / 0.42) * Math.PI) * 0.6 : p < 0.94 ? Math.sin(((p - 0.42) / 0.52) * Math.PI) : 0; }, 0.6, [[410, 5, 3.5], [980, 7, 1.8], [2350, 8, 0.7]]);
     d.set(v.subarray(0, d.length));
@@ -86,22 +83,29 @@ export function build() {
   b.crunch = [norm(mix(thump(0.35, 190, 46, 0.07), gain(band(noise(0.3, 0.001, 0.06), 250, 2000), 1.7), at(gain(band(noise(0.2, 0.001, 0.02), 1500, 6000), 0.8), 0.02), at(gain(thump(0.3, 110, 40, 0.06), 0.7), 0.3)))];
   b.feed = many(2, () => mix(gain(band(noise(0.3, 0.05, 0.06), 300, 1900), 1.3), at(gain(reson(noise(0.2, 0.02, 0.04), (t) => 500 + t * 2400, 5, 3), 0.7), 0.12)));
 
-  // Hod: a dry electric throat, spikes on tile, long fingers through the air.
-  b.hodcall = [norm(mix(
-    voice(2.6, (t) => 520 - 330 * Math.min(1, t / 0.7) + Math.sin(t * 61) * 40, (t) => Math.min(1, t / 0.03) * Math.exp(-t / 0.75), 0.5, [[1450, 6, 3], [2900, 9, 2.2], [4300, 10, 1.2]]),
-    gain(voice(2.6, (t) => 38 + Math.sin(t * 9) * 5, (t) => Math.min(1, t / 0.15) * Math.min(1, (2.6 - t) / 1.2), 0.4, [[210, 4, 4], [520, 5, 2]]), 1.1), gain(thump(1.4, 70, 27, 0.5, 0.2), 1.1)), 0.95)];
-  b.hodstep = many(4, () => mix(click(2300 + R() * 700, 0.02, 11), at(gain(click(5100, 0.008), 0.35), 0.01), gain(thump(0.09, 190, 90, 0.014), 0.55)));
-  b.hodhum = [norm(loop(make(4.4, (d, n) => { let k = 0; for (let i = 0; i < n; i++) { const t = i / SR; if (R() < 0.0011) k = 1; k *= 0.9965; d[i] = (Math.sin(TAU * 58 * t) * 0.5 + Math.sin(TAU * 116.4 * t) * 0.3 + Math.sin(TAU * 1743 * t) * 0.05) * (0.7 + 0.3 * Math.sin(t * 5.7)) + (R() * 2 - 1) * k * 0.5; } }), 0.4), 0.7)];
+  // Hod: a huge weight coming down on tile, claws dragging after it, and an arm through the air. Its voice is a recording.
+  b.hodroar = [norm(mix(
+    voice(2.8, (t) => 74 - t * 9 + Math.sin(t * 23) * 7, (t) => Math.min(1, t / 0.12) * Math.min(1, (2.8 - t) / 1.5), 0.45, [[260, 4, 4], [620, 5, 2.6], [1150, 6, 1.4]]),
+    gain(voice(2.8, (t) => 41 + Math.sin(t * 9) * 5, (t) => Math.min(1, t / 0.2) * Math.min(1, (2.8 - t) / 1.2), 0.4, [[180, 4, 4], [430, 5, 2]]), 0.9)), 0.95)];
+  b.hodstep = many(4, () => mix(thump(0.42, 74 + R() * 14, 31, 0.1, 0.05), gain(band(noise(0.34, 0.006, 0.07), 60, 420, 2), 3.4), gain(band(noise(0.2, 0.003, 0.035), 350, 1900), 1.7), at(gain(band(noise(0.3, 0.09, 0.06), 260, 1500), 0.5 + R() * 0.3), 0.09)));
   b.swipe = many(2, () => reson(noise(0.3, 0.1, 0.05), (t) => 900 + 3800 * Math.sin(Math.min(1, t / 0.24) * Math.PI), 1.6, 3));
   b.rip = [norm(mix(gain(band(noise(0.4, 0.002, 0.07), 400, 3600), 1.6), thump(0.24, 180, 60, 0.05), at(gain(band(noise(0.25, 0.01, 0.05), 1200, 6000), 0.7), 0.05)))];
+  // Abhishek: a fat dead man with something on his mind.
+  b.groan = many(4, (i) => { const n = 1.1 + R() * 0.8, f = 68 + i * 9; return gain(voice(n, (t) => f + Math.sin(t * 3.1 + i) * 9 - (t / n) * 14, (t) => Math.sin(Math.min(1, t / n) * Math.PI) ** 0.7, 0.34, [[(t) => 330 + Math.sin(t * 2.4 + i) * 110, 6, 3.6], [820 + i * 60, 7, 1.7], [2250, 9, 0.5]]), 0.55); });
+  // Jobbed: a big sheet of paper flapping along.
+  b.paper = [norm(loop(make(3.4, (d, n) => { let k = 0, a = 0; for (let i = 0; i < n; i++) { const t = i / SR; if (R() < 0.0009) k = 0.5 + R() * 0.5; k *= 0.9982; a += ((R() * 2 - 1) - a) * 0.55; d[i] = a * (0.12 + k + 0.35 * Math.max(0, Math.sin(TAU * 4.7 * t)) ** 3); } }), 0.4), 0.8)];
   // A jumpscare: every string on the instrument at once, and somebody screaming behind it.
   b.stinger = [norm(drive(mix(
     make(1.5, (d, n) => { const F = [311, 329.6, 349.2, 622, 659, 1244, 1396, 2093]; for (let i = 0; i < n; i++) { const t = i / SR, e = Math.min(1, t / 0.004) * Math.exp(-t / 0.42); let v = 0; for (const f of F) v += ((f * (1 + Math.sin(t * 41 + f) * 0.006) * t) % 1) * 2 - 1; d[i] = (v / F.length) * e * 1.7; } }),
     gain(voice(1.4, (t) => 640 + Math.sin(t * 47) * 90 - t * 190, (t) => Math.min(1, t / 0.01) * Math.exp(-t / 0.36), 0.45, [[1100, 5, 3], [2500, 7, 2.4], [3900, 9, 1.2]]), 0.8), gain(thump(0.9, 120, 33, 0.24, 0.08), 1.6)), 1.8), 0.98)];
+  // The siren on the gate: an old hand-cranked one, up and down for ten seconds. And the gate itself.
+  b.siren = [norm(drive(make(10, (d, n) => { let p = 0; for (let i = 0; i < n; i++) { const t = i / SR, f = 210 + 420 * (0.5 - 0.5 * Math.cos((t / 3.33) * TAU)) ** 0.7; p = (p + f / SR) % 1; const v = (p < 0.5 ? 1 : -1) * 0.5 + Math.sin(p * TAU) * 0.6 + (R() * 2 - 1) * 0.05; d[i] = v * Math.min(1, t / 0.5) * Math.min(1, (10 - t) / 0.6); } }), 1.3), 0.9)];
+  b.gate = [norm(mix(reson(make(2.2, (d, n) => { for (let i = 0; i < n; i++) { const t = i / SR; d[i] = (R() * 2 - 1) * Math.min(1, t / 0.1) * Math.exp(-t / 0.9) * (0.4 + 0.6 * Math.abs(Math.sin(t * 23 + Math.sin(t * 7) * 3))); } }), (t) => 420 - t * 90 + Math.sin(t * 19) * 60, 9, 3), at(gain(thump(0.7, 120, 34, 0.18), 1.4), 0.02), at(gain(toll(140, 2), 0.5), 1.5), at(gain(thump(0.7, 100, 30, 0.2), 1.2), 1.5)))];
   b.pant = many(2, () => gain(reson(make(0.62, (d, n) => { for (let k = 0; k < n; k++) d[k] = (R() * 2 - 1) * (k / n < 0.4 ? Math.sin((k / n / 0.4) * Math.PI) * 0.55 : Math.sin(((k / n - 0.4) / 0.6) * Math.PI)); }), (t) => (t < 0.25 ? 1500 : 900), 1.4, 2), 1));
   b.whisper = many(2, () => { const s = make(1.9, (d, n) => { for (let k = 0; k < n; k++) { const t = k / SR; d[k] = (R() * 2 - 1) * Math.max(0, Math.sin(t * 17 + Math.sin(t * 5.1) * 2.4)) * Math.sin((k / n) * Math.PI); } }); return mix(reson(s, (t) => 1500 + Math.sin(t * 9) * 600, 5, 2.4), reson(s, (t) => 3400 + Math.sin(t * 13) * 700, 7, 1.4)); });
 
-  b.heart = [norm(mix(thump(0.3, 74, 42, 0.055), at(gain(thump(0.3, 66, 38, 0.06), 0.72), 0.2)))];
+  const beat = (f, k) => gain(mix(drive(thump(0.3, f, f * 0.57, 0.055), 2.4), gain(band(noise(0.12, 0.006, 0.022), 220, 760, 2), 3.2)), k);   // the knock on top is what a small speaker plays
+  b.heart = [norm(mix(beat(74, 1), at(beat(66, 0.72), 0.2)))];
   b.wind = [norm(loop(make(11, (d, n) => {
     let a = 0, l = 0, g = 0; for (let i = 0; i < n; i++) { const t = i / SR; a += (R() * 2 - 1 - a) * 0.02; const w = 0.5 + 0.5 * Math.sin(t * 0.57) * Math.sin(t * 1.31 + 1); l += (a - l) * (0.05 + w * 0.13); g += ((R() * 2 - 1) - g) * 0.4; d[i] = l * (0.45 + w) * 3 + g * w * w * 0.05; }
   }), 1.5), 0.7)];
@@ -109,23 +113,115 @@ export function build() {
   b.hit = [norm(mix(gain(toll(58, 3.4), 0.7), gain(thump(1.2, 90, 30, 0.35), 1.2), gain(band(noise(1.4, 0.004, 0.3), 60, 700, 2), 5)))];
   b.tick = [norm(click(1400, 0.012, 9), 0.6)];
   b.dawn = [norm(make(6, (d, n) => { for (let i = 0; i < n; i++) { const t = i / SR, a = Math.min(1, t / 1.6) * Math.min(1, (6 - t) / 3); let v = 0; for (const [f, g] of [[98, 1], [147, 0.7], [196, 0.6], [246.9, 0.45], [294, 0.3]]) v += Math.sin(TAU * f * t + Math.sin(t * 1.3 + f) * 0.7) * g; d[i] = v * a; } }), 0.8)];
+
+  // The opening film: tired lamps, rain, what happens to Abhishek, and voices through a glass wall.
+  b.hum = [norm(loop(make(3.4, (d, n) => { let a = 0; for (let i = 0; i < n; i++) { const t = i / SR; a += ((R() * 2 - 1) - a) * 0.3; const v = Math.sin(TAU * 100 * t); d[i] = v * 0.5 + Math.sin(TAU * 200 * t + 0.4) * 0.5 + Math.sin(TAU * 300 * t) * 0.22 + Math.sin(TAU * 600 * t + 1) * 0.1 + a * 0.25 * Math.max(0, v) ** 6; } }), 0.4), 0.6)];
+  b.zap = many(4, () => mix(...Array.from({ length: 5 }, (_, i) => at(gain(band(noise(0.06, 0.0004, 0.004 + R() * 0.01), 1800, 9000), 0.4 + R() * 0.8), i * 0.018 + R() * 0.03)), gain(click(5200, 0.02, 14), 0.4)));
+  b.rain = [norm(loop(make(6, (d, n) => { let a = 0, l = 0, k = 0, f = 0; for (let i = 0; i < n; i++) { a = R() * 2 - 1; l += (a - l) * 0.35; if (R() < 0.0035) { k = 0.3 + R() * 0.7; f = 0; } k *= 0.988; f++; d[i] = (a - l) * 0.3 + l * 0.12 + Math.sin(f * 0.5) * k * 0.22; } }), 0.5), 0.7)];
+  b.wet = many(5, () => mix(gain(thump(0.14, 120 + R() * 25, 60, 0.025), 0.8), gain(band(noise(0.16, 0.003, 0.03), 700, 3800), 1.1), at(gain(band(noise(0.18, 0.03, 0.03), 2200, 8000), 0.5), 0.05)));
+  b.jab = [norm(mix(gain(band(noise(0.09, 0.0006, 0.012), 1500, 8000), 1.4), gain(thump(0.2, 190, 70, 0.03), 0.9), at(gain(reson(noise(0.34, 0.03, 0.09), (t) => 700 + t * 3800, 4, 3), 0.8), 0.03)))];
+  b.gasp = [norm(mix(gain(reson(make(0.5, (d, n) => { for (let i = 0; i < n; i++) d[i] = (R() * 2 - 1) * Math.sin((i / n) * Math.PI) ** 0.6; }), (t) => 900 + t * 1500, 2.2, 3), 0.8), gain(voice(0.75, (t) => 215 - t * 120, (t) => env(t, 0.03, 0.22), 0.5, [[690, 6, 3], [1180, 8, 1.8], [2500, 9, 0.6]]), 0.8)))];
+  b.choke = many(2, (i) => voice(0.9, (t) => 120 - i * 14 - t * 34, (t) => Math.max(0, Math.sin(t * 21 + i) * 0.6 + 0.4) * Math.sin(Math.min(1, t / 0.9) * Math.PI), 0.62, [[540, 6, 3], [1050, 8, 1.6], [2300, 9, 0.5]]));
+  b.thud = [norm(mix(thump(0.9, 78, 27, 0.17, 0.05), gain(band(noise(0.4, 0.002, 0.05), 90, 900), 2.2), at(gain(thump(0.5, 62, 30, 0.1), 0.6), 0.13), at(gain(band(noise(0.5, 0.02, 0.1), 1400, 7000), 0.55), 0.02)))];
+  b.pop = [norm(mix(gain(band(noise(0.5, 0.0004, 0.03), 500, 9000), 1.6), thump(0.3, 240, 60, 0.05), ...Array.from({ length: 9 }, (_, i) => at(gain(click(2600 + R() * 4200, 0.03, 22), 0.25 + R() * 0.3), 0.05 + i * 0.05 + R() * 0.05))))];
+  b.clink = [norm(mix(gain(click(4300, 0.05, 30), 1), at(gain(click(5100, 0.04, 30), 0.6), 0.11), at(gain(click(4700, 0.03, 30), 0.35), 0.18)))];
+  b.shatter = [norm(mix(gain(thump(0.24, 150, 52, 0.05), 1.1), gain(band(noise(0.22, 0.0008, 0.04), 900, 7000), 1.3), ...Array.from({ length: 14 }, () => at(gain(click(2800 + R() * 5200, 0.02 + R() * 0.03, 24), 0.2 + R() * 0.45), R() * 0.24)), at(gain(reson(noise(0.3, 0.05, 0.07), (t) => 900 + t * 2600, 4, 3), 0.4), 0.06)))];
+  b.squirt = [norm(gain(reson(noise(0.26, 0.02, 0.06), (t) => 3600 + t * 5200, 3, 3), 1), 0.6)];
+  b.scratch = many(5, (i) => { const n = 0.5; return mix(...[0, 0.012, 0.021, 0.034].map((s, k) => at(gain(reson(make(n, (d, m) => { let g = 0; for (let j = 0; j < m; j++) { const t = j / SR; if (R() < 0.02) g = 0.4 + R() * 0.6; g *= 0.996; d[j] = (R() * 2 - 1) * (0.25 + g) * Math.sin(Math.min(1, t / n) * Math.PI) ** 0.5; } }), (t) => 1900 + k * 520 + i * 90 + Math.sin(t * 31 + k) * 260, 9, 3), 0.7), s)), gain(band(noise(n, 0.08, 0.14), 200, 1200), 0.5)); });
+  // Talk and laughter in the next room: no words, just the tune of them.
+  b.murmur = [norm(loop(band(make(7, (d) => {
+    const say = (from, sec, f, rate, k) => { const v = voice(sec, (t) => f * (1 + Math.sin(t * 5.3 + f) * 0.1 + Math.sin(t * 1.7) * 0.08), (t) => Math.max(0, Math.sin(t * rate + Math.sin(t * 2.9) * 1.6)) ** 0.7 * Math.sin((t / sec) * Math.PI) ** 0.4, 0.16, [[480, 4, 3], [1100, 6, 1.2]]), o = Math.floor(from * SR); for (let i = 0; i < v.length && i + o < d.length; i++) d[i + o] += v[i] * k; };
+    const laugh = (from, f, k) => { const v = voice(1.1, (t) => f * (1.2 - t * 0.28), (t) => Math.max(0, Math.sin(t * 33)) ** 1.5 * Math.exp(-t * 1.3), 0.3, [[760, 5, 3], [1500, 7, 1.4]]), o = Math.floor(from * SR); for (let i = 0; i < v.length && i + o < d.length; i++) d[i + o] += v[i] * k; };
+    say(0.1, 1.7, 118, 24, 1); laugh(1.7, 270, 0.7); laugh(1.95, 315, 0.5); say(2.9, 1.2, 226, 27, 0.6); say(4.1, 1.5, 112, 23, 1); laugh(5.3, 290, 0.7); laugh(5.6, 128, 0.7);
+  }), 90, 760, 2), 0.4), 0.8)];
+
+  // The ending. Nobody's words are recorded: a soldier talks through a mask, one muffled syllable at a time, and HOD from somewhere lower down.
+  const VOWELS = [[640, 1150], [480, 1750], [430, 900], [560, 1000], [330, 2050], [590, 1500]], word = (sec, f, rasp, [a, c]) => voice(sec, (t) => f * (1.06 - t * 0.7), (t) => Math.min(1, t / 0.022) * Math.sin(Math.min(1, t / sec) * Math.PI) ** 0.8, rasp, [[a, 5, 3], [c, 7, 1.5]]);
+  b.syl = many(6, (i) => band(word(0.17, 128, 0.2, VOWELS[i]), 140, 1100, 2)); b.hodsyl = many(6, (i) => mix(word(0.24, 74, 0.34, VOWELS[i]), gain(word(0.24, 37, 0.3, [210, 520]), 0.6)));
+  b.laugh = [norm(voice(1.75, (t) => 104 - t * 13 - (t % 0.46) * 38, (t) => { const k = (t % 0.46) / 0.46, n = Math.floor(t / 0.46); return n > 3 ? 0 : Math.min(1, k / 0.06) * Math.exp(-k * 3.4) * (1 - n * 0.14); }, 0.36, [[(t) => 690 - t * 60, 5, 3.2], [1120, 7, 1.8], [2500, 9, 0.5]]))];
+  b.hodname = [norm(voice(1.5, (t) => 63 - t * 11, (t) => (t < 0.16 ? t * 2 : Math.min(1, (t - 0.12) / 0.16) * Math.exp(-Math.max(0, t - 0.5) * 2.6)), 0.66, [[(t) => 620 - Math.min(1, t) * 170, 6, 3.4], [(t) => 1050 - Math.min(1, t) * 160, 7, 1.9], [2450, 9, 0.5]]))];
+  b.home = [norm(((s) => mix(reson(s, (t) => 760 - Math.min(1, t / 0.9) * 420, 5, 3), gain(reson(s, (t) => 1350 - Math.min(1, t / 0.9) * 620, 7, 2.2), 0.8), gain(band(s.slice(), 2600, 7000), 0.16)))(make(1.9, (d, n) => { for (let i = 0; i < n; i++) { const t = i / SR; d[i] = (R() * 2 - 1) * Math.min(1, t / 0.18) * Math.min(1, (1.9 - t) / 1.1) ** 1.6; } })), 0.8)];
+  b.chime = [norm(make(2.2, (d, n) => { for (let i = 0; i < n; i++) { const t = i / SR; let v = 0; for (const [m, a, k] of [[1, 1, 0.9], [2.01, 0.4, 0.5], [2.76, 0.32, 0.36], [5.4, 0.12, 0.14]]) v += Math.sin(TAU * 392 * m * t) * a * Math.exp(-t / k); d[i] = v * Math.min(1, t / 0.006); } }), 0.8)];
+  b.charge = [norm(make(3.4, (d, n) => { let p = 0, q = 0, a = 0; for (let i = 0; i < n; i++) { const t = i / SR, k = t / 3.4, f = 82 * 2 ** (k * k * 2.6); p = (p + f / SR) % 1; q = (q + (f * 1.503) / SR) % 1; a += ((R() * 2 - 1) - a) * (0.08 + k * 0.5); d[i] = ((p * 2 - 1) * 0.5 + (q * 2 - 1) * 0.32 + a * 0.5 * k) * (0.7 + 0.3 * Math.sin(TAU * (7 + k * 22) * t)) * Math.min(1, t / 0.5) * Math.min(1, (3.4 - t) / 0.25) * (0.25 + 0.75 * k); } }), 0.8)];
+  b.quake = [norm(drive(mix(gain(band(make(5, (d, n) => { for (let i = 0; i < n; i++) { const t = i / SR; d[i] = (R() * 2 - 1) * Math.min(1, t / 0.7) * Math.min(1, (5 - t) / 1.6) * (0.6 + 0.4 * Math.sin(t * 31 + Math.sin(t * 7) * 3)); } }), 28, 130, 2), 9), ...Array.from({ length: 34 }, () => at(gain(click(600 + R() * 2600, 0.01), 0.08 + R() * 0.16), 0.5 + R() * 3.4))), 1.5))];
+  b.button = [norm(mix(gain(thump(0.2, 190, 82, 0.03), 1), click(820, 0.03, 9), at(gain(click(2100, 0.014, 12), 0.5), 0.03), at(gain(thump(0.5, 70, 40, 0.12), 0.8), 0.06)))];
+  b.warmth = [norm(loop(make(9, (d, n) => { for (let i = 0; i < n; i++) { const t = i / SR; let v = 0; [110, 164.8, 220, 277.2, 329.6, 440].forEach((f, k) => { v += Math.sin(TAU * f * t + Math.sin(t * 0.7 + k) * 0.9) * (0.7 + 0.3 * Math.sin(t * (0.5 + k * 0.13) + k * 2)) / (1 + k * 0.45); }); d[i] = v; } }), 1.5), 0.7)];
+  b.crack = many(3, () => mix(gain(band(noise(0.2, 0.0005, 0.018), 600, 6000), 1.4), gain(thump(0.2, 210, 80, 0.03), 0.8), ...Array.from({ length: 5 }, () => at(gain(click(1200 + R() * 2600, 0.012), 0.25 + R() * 0.4), 0.02 + R() * 0.16))));
+  b.collapse = [norm(mix(gain(band(noise(2.4, 0.03, 0.5), 60, 900, 2), 4), ...Array.from({ length: 15 }, (_, i) => at(mix(gain(thump(0.35, 120 + R() * 90, 40, 0.06), 0.5 + R() * 0.5), gain(band(noise(0.2, 0.001, 0.035), 400, 3800), 0.7 + R() * 0.6)), i < 5 ? R() * 0.3 : 0.55 + R() * 0.5)), at(gain(band(noise(1.4, 0.2, 0.4), 1500, 6000), 0.3), 0.7)))];
+  b.scrape = [norm(loop(make(3.2, (d, n) => { let a = 0, l = 0, g = 0.5; for (let i = 0; i < n; i++) { if (R() < 0.004) g = 0.35 + R() * 0.65; a += ((R() * 2 - 1) - a) * 0.34; l += (a - l) * 0.035; d[i] = (a - l) * g + l * 1.4; } }), 0.4), 0.8)];
+  b.creak = many(3, (i) => reson(reson(make(0.7, (d, n) => { let p = 0; for (let k = 0; k < n; k++) { const t = k / SR; p += (34 + i * 9 + 46 * Math.sin((t / 0.7) * Math.PI)) / SR; if (p > 1) { p -= 1 + R() * 0.16; d[k] = 1; } d[k] *= Math.sin((k / n) * Math.PI) ** 0.6; } }), 760 + i * 130, 9, 3), (t) => 1500 + t * 500, 3, 1.4));
+  b.rattle = [norm(mix(...Array.from({ length: 12 }, (_, i) => at(mix(gain(click(1500 + R() * 2300, 0.024, 16), 0.5 + R() * 0.5), gain(thump(0.1, 180, 90, 0.02), 0.4)), i * 0.085 + R() * 0.03))))];
   return b;
 }
 
+// --- recordings ------------------------------------------------------------------------------------
+// Replace a file in the sound folder and the game uses the new one. A recording may start with silence and end with the
+// knock of someone stopping it, so each is cut to what matters, then made as loud as the synthesised sound it stands in for.
+const HOP = SR / 100;
+const levels = (d) => Array.from({ length: Math.floor(d.length / HOP) }, (_, i) => { let s = 0; for (let k = i * HOP; k < (i + 1) * HOP; k++) s += d[k] * d[k]; return Math.sqrt(s / HOP); });
+const loudest = (d) => { const l = levels(d); let m = 1e-6; for (let i = 0; i + 5 <= l.length; i++) m = Math.max(m, (l[i] + l[i + 1] + l[i + 2] + l[i + 3] + l[i + 4]) / 5); return m; };
+const once = (d) => { const l = levels(d), top = Math.max(...l), a = l.findIndex((v) => v > top * 0.15), z = l.findLastIndex((v) => v > top * 0.03); return [d.slice(Math.max(0, a - 1) * HOP, (z + 6) * HOP)]; };
+const round = (tail) => (d) => [loop(d.slice(0.15 * SR, d.length - tail * SR), 0.4)];
+const prowl = (d) => { const [x] = once(d), o = new Float32Array(x.length + 1.1 * SR); o.set(x); return [o]; };       // a growl, then a breath's silence, over and over
+const whole = (d) => [d];                          // already cut to loop on the beat: not one sample may change
+const strides = (d) => {                           // one buffer per footfall
+  const l = levels(d).slice(0, -40), top = Math.max(...l), out = [];
+  for (let i = 1, last = -99; i < l.length; i++) if (l[i] > top * 0.2 && l[i] > l[i - 1] * 1.8 && i - last > 14) { last = i; out.push(d.slice((i - 1) * HOP, (i + 14) * HOP)); }
+  return out;
+};
+const FILES = [                                    // [name in the game, file, how to cut it, as loud as, kind of file]. The jumpscare keeps its synthesised sound
+  ['atmosphere', 'atmosphere soun', round(0.5), 'wind'], ['crawl', 'crawler movement sound', round(0.2), 'breath'], ['crawlhit', 'crawling monster hit sound', once, 'growl'],
+  ['death', 'death sound 1', once, 'fall'], ['death', 'death sound 2', once, 'fall'], ['hodspawn', 'hod has been spawned', once, 'hodroar'],
+  ['hodroar', 'hod_new_sound', once, 'hodroar', 'wav'], ['hodprowl', 'hod_new_sound', prowl, 'hodroar', 'wav'],
+  ['varman', 'varman song', whole, 'drone', 'wav'], ['pistol', 'pistol sound', once, 'pistol'], ['run', 'player running sound', strides, 'step'],
+];
+async function record() {
+  const dec = new OfflineAudioContext(1, 1, SR), got = {};
+  await Promise.all(FILES.map(async ([name, file, cutUp, like, type = 'mpeg'], i) => {
+    try {
+      const r = await fetch(`/sound/${encodeURIComponent(file)}.${type}`); if (!r.ok) throw new Error(r.status);
+      const a = await dec.decodeAudioData(await r.arrayBuffer()), d = new Float32Array(a.length);
+      for (let c = 0; c < a.numberOfChannels; c++) { const s = a.getChannelData(c); for (let k = 0; k < d.length; k++) d[k] += s[k] / a.numberOfChannels; }
+      const want = loudest(buf[like][0]), l = cutUp === whole ? [d] : cutUp(d).map((x) => { norm(x, 0.98); return gain(x, Math.min(1, want / loudest(x))); });
+      if (l.length) (got[name] ||= [])[i] = l;
+    } catch (e) { console.warn(`No recording of "${file}", using a synthesised sound.`, e); }
+  }));
+  for (const [name, , , like] of FILES) buf[name] = got[name]?.flat() || buf[name] || buf[like];
+}
+
 // --- playback --------------------------------------------------------------------------------------
-let bufReady = null;
+// The balance between the sounds, all in one place. Raise a number to hear that sound more, everywhere it is used in the maze.
+// Measured with the game's own playback: what matters stands clear of the background from across a corridor to twelve metres
+// away, and nothing plays so loudly for so long that the limiter pushes everything else down.
+const MIX = {
+  step: 1.3, run: 2.1, crawl: 1.05, breath: 0.17, crawlhit: 1.6, growl: 0.22, windup: 0.2, crunch: 1.3,
+  hodprowl: 0.3, hodstep: 1.4, hodroar: 0.24, hodspawn: 0.27, siren: 0.17, scream: 0.28, stinger: 0.8,
+  groan: 0.3, shuffle: 1.4, paper: 1.1, varman: 0.66, pistol: 1.7, rifle: 0.8, death: 1.2,
+  reload0: 2, reload1: 2, dry: 1.6, swap: 1.7, hitmark: 1.9, hurt: 1.9, pick: 1.1, ricochet: 1.9, heart: 0.9,
+};
+const level = (name) => MIX[name] ?? 1;
+
+// The volumes in the settings. Master is everything. Atmosphere is the wind and the drone, and entities are whatever lives in the
+// maze: these sounds, and those a call marks with `entity` because soldiers make them too. The film keeps its own balance.
+const ENTITY = new Set(['breath', 'crawl', 'crawlhit', 'growl', 'sniff', 'windup', 'scream', 'hodprowl', 'hodstep', 'hodroar', 'hodspawn', 'rip', 'feed', 'groan', 'shuffle', 'paper', 'stinger', 'whisper', 'varman']);
+const volumes = { master: 0.8, air: 1, entity: 1 }, buses = { master: [], air: [], entity: [] };
+export const setVolume = (v, what = 'master') => { volumes[what] = v; for (const g of buses[what]) g.gain.setTargetAtTime(v * v, ctx.currentTime, 0.02); };
+function bus(what, to) { const g = ctx.createGain(); g.gain.value = volumes[what] ** 2; g.connect(to); buses[what].push(g); return g; }
+
+let bufReady = null, warm = false;
 export function warmAudio() {                      // safe before any click: just maths, on another thread
   bufReady ||= new Promise((done) => {
     const w = new Worker(new URL('./audio-worker.js', import.meta.url), { type: 'module' });
     w.onmessage = (e) => { buf = e.data; w.terminate(); done(); };
     w.onerror = () => { buf = build(); done(); };
-  });
+  }).then(record).then(() => { warm = true; });
   return bufReady;
 }
 export function unlock() {
+  if (!warm) return;                               // clicked while still loading: the next click will do
   if (!ctx) {
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-    master = ctx.createGain(); master.gain.value = volume * volume;
+    master = bus('master', ctx.destination);
     const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -9; lim.knee.value = 6; lim.ratio.value = 14; lim.attack.value = 0.002; lim.release.value = 0.14;
     duck = ctx.createGain(); dry = ctx.createGain(); wet = ctx.createGain(); ui = ctx.createGain();
     const verb = ctx.createConvolver(), CR = ctx.sampleRate, ir = ctx.createBuffer(2, Math.floor(CR * 1.7), CR);
@@ -135,12 +231,12 @@ export function unlock() {
       for (const [t, g] of [[0.019, 0.7], [0.034, 0.5], [0.057, 0.45], [0.083, 0.3], [0.121, 0.22]]) d[Math.floor((t + c * 0.004) * CR)] += g;
     }
     verb.buffer = ir; wet.gain.value = 0.5;
-    dry.connect(duck); wet.connect(verb).connect(duck); duck.connect(lim); ui.connect(lim); lim.connect(master).connect(ctx.destination);
+    dry.connect(duck); wet.connect(verb).connect(duck); duck.connect(lim); ui.connect(lim); lim.connect(master);
+    air = bus('air', duck); entity = { dry: bus('entity', dry), wet: bus('entity', wet), ui: bus('entity', ui) };
     for (const [k, list] of Object.entries(buf)) buf[k] = list.map((d) => { const a = ctx.createBuffer(1, d.length, SR); a.copyToChannel(d, 0); return a; });
   }
   if (ctx.state === 'suspended') ctx.resume();
 }
-export const setVolume = (v) => { volume = v; if (ctx) master.gain.setTargetAtTime(v * v, ctx.currentTime, 0.02); };
 export const setMaze = (m) => { maze = m; };
 export const analyser = () => { if (!ctx) return null; const a = ctx.createAnalyser(); a.fftSize = 2048; master.connect(a); return a; };
 
@@ -156,19 +252,20 @@ export function setListener(x, z, yaw) {
 
 const pick = (name) => { const l = buf[name]; return l && l[Math.floor(R() * l.length)]; };
 
-export function play(name, vol = 1, rate = 1, delay = 0, verb = 0) {
+export function play(name, vol = 1, rate = 1, delay = 0, verb = 0, mix = level(name), byEntity = ENTITY.has(name)) {      // the film brings a balance of its own
   if (!ctx || !buf[name]) return;
-  const s = ctx.createBufferSource(), g = ctx.createGain();
-  s.buffer = pick(name); s.playbackRate.value = rate * (0.97 + R() * 0.06); g.gain.value = vol;
-  s.connect(g).connect(ui); s.start(ctx.currentTime + delay);
-  if (verb) { const v = ctx.createGain(); v.gain.value = verb; g.connect(v).connect(wet); }
+  const s = ctx.createBufferSource(), g = ctx.createGain(), to = byEntity ? entity : { ui, wet };
+  s.buffer = pick(name); s.playbackRate.value = rate * (0.97 + R() * 0.06); g.gain.value = vol * mix;
+  s.connect(g).connect(to.ui); s.start(ctx.currentTime + delay);
+  if (verb) { const v = ctx.createGain(); v.gain.value = verb; g.connect(v).connect(to.wet); }
 }
+export const quake = (vol, rate = 1) => play('hit', vol, rate, 0, 0, level('hit'), true);      // something big wakes, or comes close
 
 // How muffled is something over there? Every wall in the way takes the edge off.
 function occlusion(x, z) {
   if (!maze || clear(maze, listener.x, listener.z, x, z)) return { f: 17000, g: 1 };
   const n = Math.min(6, wallsBetween(maze, listener.x, listener.z, x, z));
-  return { f: 5200 * Math.pow(0.68, n - 1), g: Math.pow(0.86, n) };
+  return { f: 5200 * Math.pow(0.78, n - 1), g: Math.pow(0.91, n) };
 }
 
 function panner(x, y, z, ref, roll) {
@@ -178,41 +275,43 @@ function panner(x, y, z, ref, roll) {
   return p;
 }
 
-// opts: vol, rate, ref (distance at full volume), roll, y, verb, muffle (false = always clear), delay
+// opts: vol, rate, ref (distance at full volume), roll, y, verb, muffle (false = always clear), delay, entity (one of them made it)
 export function play3d(name, x, z, o = {}) {
   if (!ctx || !buf[name]) return;
-  const s = ctx.createBufferSource(), g = ctx.createGain(), f = ctx.createBiquadFilter(), p = panner(x, o.y ?? 0.4, z, o.ref ?? 2.2, o.roll ?? 1.1);
+  const s = ctx.createBufferSource(), g = ctx.createGain(), f = ctx.createBiquadFilter(), p = panner(x, o.y ?? 0.4, z, o.ref ?? 2.2, o.roll ?? 1.1), to = o.entity ?? ENTITY.has(name) ? entity : { dry, wet };
   const oc = o.muffle === false ? { f: 18000, g: 1 } : occlusion(x, z);
   s.buffer = pick(name); s.playbackRate.value = (o.rate ?? 1) * (0.94 + R() * 0.12);
-  g.gain.value = (o.vol ?? 1) * oc.g; f.type = 'lowpass'; f.frequency.value = oc.f; f.Q.value = 0.3;
-  s.connect(f).connect(g).connect(p).connect(dry);
-  const v = ctx.createGain(); v.gain.value = o.verb ?? 0.35; p.connect(v).connect(wet);
+  g.gain.value = (o.vol ?? 1) * level(name) * oc.g; f.type = 'lowpass'; f.frequency.value = oc.f; f.Q.value = 0.3;
+  s.connect(f).connect(g).connect(p).connect(to.dry);
+  const v = ctx.createGain(); v.gain.value = o.verb ?? 0.35; p.connect(v).connect(to.wet);
   s.start(ctx.currentTime + (o.delay ?? 0));
   s.onended = () => { p.disconnect(); v.disconnect(); g.disconnect(); };
 }
 
-export class Loop3d {                              // a sound that follows something
-  constructor(name, vol, ref, roll) {
+export class Loop3d {                              // a sound that follows something. `from`: where in the loop to begin, seconds
+  constructor(name, vol, ref, roll, from = 0) {
     if (!ctx) return;
     this.s = ctx.createBufferSource(); this.s.buffer = buf[name][0]; this.s.loop = true;
     this.g = ctx.createGain(); this.g.gain.value = 0; this.f = ctx.createBiquadFilter(); this.f.type = 'lowpass';
-    this.p = panner(0, 0.5, 0, ref, roll); this.vol = vol; this.n = 0;
-    this.s.connect(this.f).connect(this.g).connect(this.p).connect(dry);
-    const v = ctx.createGain(); v.gain.value = 0.3; this.p.connect(v).connect(wet);
-    this.s.start();
+    this.p = panner(0, 0.5, 0, ref, roll); this.vol = vol * level(name); this.n = 0;
+    const to = ENTITY.has(name) ? entity : { dry, wet }, v = ctx.createGain(); v.gain.value = 0.3;
+    this.s.connect(this.f).connect(this.g).connect(this.p).connect(to.dry); this.p.connect(v).connect(to.wet);
+    this.from = from % this.s.buffer.duration; this.began = ctx.currentTime; this.s.start(0, this.from);
   }
-  set(x, z, k = 1, rate = 1) {
+  get at() { return this.from + ctx.currentTime - this.began; }       // how much of it has played, seconds
+  // `open`: walls hardly muffle it
+  set(x, z, k = 1, rate = 1, open = false) {
     if (!this.s) return;
     const t = ctx.currentTime;
-    if (this.n++ % 6 === 0) this.oc = occlusion(x, z);
+    if (this.n++ % 6 === 0) { this.oc = occlusion(x, z); if (open) this.oc = { f: Math.max(4200, this.oc.f), g: Math.max(0.9, this.oc.g) }; }
     this.p.positionX.setTargetAtTime(x, t, 0.03); this.p.positionZ.setTargetAtTime(z, t, 0.03);
     this.f.frequency.setTargetAtTime(this.oc.f, t, 0.08); this.g.gain.setTargetAtTime(this.vol * k * this.oc.g, t, 0.1); this.s.playbackRate.setTargetAtTime(rate, t, 0.15);
   }
   stop() { if (this.s) { this.g.gain.setTargetAtTime(0, ctx.currentTime, 0.1); this.s.stop(ctx.currentTime + 0.5); this.s = null; } }
 }
 
-export class Bed {                                 // non-positional loops: wind, drone
-  constructor(name, vol) { if (!ctx) return; this.s = ctx.createBufferSource(); this.s.buffer = buf[name][0]; this.s.loop = true; this.g = ctx.createGain(); this.g.gain.value = 0; this.s.connect(this.g).connect(duck); this.s.start(0, R() * 3); this.fade(vol, 1.2); }
+export class Bed {                                 // non-positional loops: wind, drone, and what is heard all through a shot of the film
+  constructor(name, vol, film = false) { if (!ctx) return; this.s = ctx.createBufferSource(); this.s.buffer = buf[name][0]; this.s.loop = true; this.g = ctx.createGain(); this.g.gain.value = 0; this.s.connect(this.g).connect(film ? duck : air); this.s.start(0, R() * 3); this.fade(vol, 1.2); }
   fade(v, t = 0.5) { if (this.s) this.g.gain.setTargetAtTime(v, ctx.currentTime, t); }
   stop() { if (this.s) { this.fade(0, 0.3); this.s.stop(ctx.currentTime + 1.5); this.s = null; } }
 }

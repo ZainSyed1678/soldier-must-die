@@ -1,15 +1,13 @@
 // Two ways to play the same round: inside this browser tab, or through the server.
 import { Match } from '/shared/match.js';
-import { SNAP_EVERY } from '/shared/constants.js';
-
-const NAMES = ['Rook', 'Vex', 'Moth', 'Dagger', 'Hollow', 'Crane', 'Sable', 'Tin'];
+import { SNAP_EVERY, BOT_NAMES } from '/shared/constants.js';
 
 export class Solo {
-  constructor({ name, bots, level, firstOut, unlimited, seed }, onmsg) {
-    const names = [...NAMES].sort(() => Math.random() - 0.5);
+  constructor({ name, bots, level, firstOut, unlimited, big, seed }, onmsg) {
+    const names = [...BOT_NAMES].sort(() => Math.random() - 0.5);
     this.online = false; this.delay = 0.05; this.onmsg = onmsg; this.n = 0;
     this.match = new Match({
-      seed: seed ?? (Math.random() * 2 ** 32) >>> 0, firstOut, unlimited, playOn: true,
+      seed: seed ?? (Math.random() * 2 ** 32) >>> 0, firstOut, unlimited, big, playOn: true,
       roster: [{ name, bot: false }, ...Array.from({ length: bots }, (_, i) => ({ name: names[i], bot: level }))],
     });
   }
@@ -20,6 +18,7 @@ export class Solo {
     this.match.tick();
     if (++this.n % SNAP_EVERY === 0 || this.match.over) this.onmsg(this.match.snapshot(0));
   }
+  watch() { this.match.watch(0); }                 // done haunting: just show me the others
   close() {}
 }
 
@@ -38,5 +37,6 @@ export class Online {
   begin(round) { this.round = round; this.out = []; }
   send(m) { const s = JSON.stringify(m); if (this.queue) this.queue.push(s); else if (this.ws.readyState === 1) this.ws.send(s); }
   tick(cmd) { if (cmd) this.out.push(cmd); if (this.out.length >= 2) { this.send({ k: 'c', r: this.round, c: this.out }); this.out = []; } }
+  watch() { this.send({ k: 'watch' }); }
   close() { this.closed = true; clearInterval(this.pinger); this.ws.close(); }
 }

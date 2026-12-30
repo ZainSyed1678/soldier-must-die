@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
-import { TICK, SNAP_EVERY, MAX_PLAYERS } from './shared/constants.js';
+import { TICK, SNAP_EVERY, ONLINE_MAX, BOT_NAMES } from './shared/constants.js';
 import { Match } from './shared/match.js';
 import { lanAddresses } from './lan.js';
 
@@ -15,17 +15,19 @@ const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';       // 0.0.0.0 lets friends on your network join
 const HOSTED = process.env.NODE_ENV === 'production'; // on the internet rather than on your own network
 const MAX_ROOMS = Number(process.env.MAX_ROOMS) || 200;
-const MAX_SOCKETS = MAX_ROOMS * 6;
+const MAX_SOCKETS = MAX_ROOMS * (ONLINE_MAX + 1);
 
 // --- static files -----------------------------------------------------------------------------
 const MOUNTS = [
   ['/shared/', path.join(ROOT, 'shared')],
+  ['/three/addons/', path.join(ROOT, 'node_modules/three/examples/jsm')],
   ['/three/', path.join(ROOT, 'node_modules/three/build')],
   ['/fonts/', path.join(ROOT, 'node_modules/@fontsource/sofia-sans-extra-condensed/files')],
+  ['/sound/', path.join(ROOT, 'sound')],
   ['/', path.join(ROOT, 'public')],
 ];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' };
+  '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpeg': 'image/jpeg', '.mpeg': 'audio/mpeg', '.wav': 'audio/wav', '.glb': 'model/gltf-binary' };
 
 const server = http.createServer((req, res) => {
   const deny = (code) => { res.writeHead(code, { 'content-type': 'text/plain' }); res.end(String(code)); };
@@ -58,7 +60,6 @@ function openBrowser() {                            // only when started from th
 const rooms = new Map();
 const LETTERS = 'ABCDEFGHJKLMNPRSTUVWXYZ';
 const LEVELS = ['easy', 'normal', 'hard'];
-const BOT_NAMES = ['Rook', 'Vex', 'Moth', 'Dagger', 'Hollow', 'Crane', 'Sable', 'Tin'];
 const cleanName = (n) => String(n ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 14) || 'Soldier';
 
 function newCode() {
@@ -73,7 +74,7 @@ class Room {
   constructor(code) {
     this.code = code;
     this.people = [];                             // sockets, in join order; [0] is the host
-    this.set = { bots: 0, level: 'normal', firstOut: true, unlimited: false };
+    this.set = { big: false, bots: 0, level: 'normal', firstOut: false, unlimited: false };
     this.match = null;
     this.clock = 0; this.last = 0; this.n = 0;
     this.endAt = 0;
@@ -89,10 +90,10 @@ class Room {
   }
 
   join(ws) {
-    if (this.people.length >= MAX_PLAYERS) return 'That room is full.';
+    if (this.people.length >= ONLINE_MAX) return 'That room is full.';
     ws.room = this; ws.pid = -1;
     this.people.push(ws);
-    this.set.bots = Math.min(this.set.bots, MAX_PLAYERS - this.people.length);
+    this.set.bots = Math.min(this.set.bots, ONLINE_MAX - this.people.length);
     this.announce();
     return null;
   }
@@ -109,9 +110,10 @@ class Room {
 
   configure(ws, s) {
     if (ws !== this.people[0] || this.match || !s) return;
-    if (Number.isInteger(s.bots)) this.set.bots = Math.max(0, Math.min(MAX_PLAYERS - this.people.length, s.bots));
+    if (Number.isInteger(s.bots)) this.set.bots = Math.max(0, s.bots);
+    this.set.bots = Math.min(this.set.bots, ONLINE_MAX - this.people.length);
     if (LEVELS.includes(s.level)) this.set.level = s.level;
-    for (const k of ['firstOut', 'unlimited']) if (typeof s[k] === 'boolean') this.set[k] = s[k];
+    for (const k of ['big', 'firstOut', 'unlimited']) if (typeof s[k] === 'boolean') this.set[k] = s[k];
     this.announce();
   }
 
@@ -121,7 +123,7 @@ class Room {
     const names = [...BOT_NAMES].sort(() => Math.random() - 0.5);
     const roster = this.people.map((p) => ({ name: p.name, bot: false }));
     for (let i = 0; i < this.set.bots; i++) roster.push({ name: names[i], bot: this.set.level });
-    this.match = new Match({ seed: (Math.random() * 2 ** 32) >>> 0, roster, firstOut: this.set.firstOut, unlimited: this.set.unlimited });
+    this.match = new Match({ seed: (Math.random() * 2 ** 32) >>> 0, roster, firstOut: this.set.firstOut, unlimited: this.set.unlimited, big: this.set.big });
     this.people.forEach((p, i) => { p.pid = i; this.send(p, this.match.intro(i)); });
     this.last = performance.now(); this.clock = 0; this.n = 0;
     this.announce();
@@ -171,12 +173,14 @@ wss.on('connection', (ws) => {
     const err = (t) => ws.send(JSON.stringify({ k: 'err', m: t }));
     // r says which round a command is for. Pages opened before r existed leave it out.
     if (m.k === 'c') { const now = ws.room?.match; if (now && ws.pid >= 0 && (m.r ?? now.seed) === now.seed) now.input(ws.pid, m.c); }
+    else if (m.k === 'watch') ws.room?.match?.watch(ws.pid);
     else if (m.k === 'ping') ws.send(JSON.stringify({ k: 'pong', t: Number(m.t) || 0 }));
     else if (m.k === 'create') {
       if (rooms.size >= MAX_ROOMS) return err('The server is full. Try again in a minute.');
       ws.room?.leave(ws);
       ws.name = cleanName(m.name);
       const room = new Room(newCode());
+      room.set.big = m.big === true;
       rooms.set(room.code, room);
       room.join(ws);
     } else if (m.k === 'join') {

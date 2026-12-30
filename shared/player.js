@@ -1,6 +1,6 @@
 // One player's movement and weapon handling. The browser runs this to predict its own soldier,
 // the server runs the same code to decide what really happened.
-import { TICK, PLAYER_R, WALK, RUN, SNEAK, RUN_FOR, REST_FOR, EYE, SIZE, GUNS, GHOST, B_FIRE, B_RELOAD, B_SNEAK, B_SWAP, B_RUN } from './constants.js';
+import { TICK, PLAYER_R, WALK, RUN, SLOW, RUN_FOR, REST_FOR, EYE, GUNS, GHOST, K_GROUT, B_FIRE, B_RELOAD, B_SLOW, B_SWAP, B_RUN, B_THROW } from './constants.js';
 import { collide } from './maze.js';
 
 export function newBody(x, z, y = 0, unlimited = false) {
@@ -14,11 +14,12 @@ export function newBody(x, z, y = 0, unlimited = false) {
     tr: 0, bf: 0, sw: 0,       // trigger last tick, buffered click, swap key last tick
     sh: 0, st: 0,              // bloom (shots in a row), metres since last footstep
     sta: 1, wd: 0,             // stamina 0..1, and winded: no running until it is full again
+    sb: 0, tw: 0,              // carrying K_SABBAL, K_GROUT or nothing. And the throw key last tick
   };
 }
 
-// How hard someone is moving: 0 still, 1 creeping, 2 walking, 3 running.
-export const paceOf = (sp) => (sp < 0.4 ? 0 : sp <= SNEAK + 0.4 ? 1 : sp <= WALK + 0.4 ? 2 : 3);
+// How hard someone is moving: 0 still, 1 walking slowly, 2 walking, 3 running. The first two make no sound.
+export const paceOf = (sp) => (sp < 0.4 ? 0 : sp <= SLOW + 0.4 ? 1 : sp <= WALK + 0.4 ? 2 : 3);
 
 const PRED_KEYS = Object.keys(newBody(0, 0));
 export const packBody = (b) => PRED_KEYS.map((k) => Math.round(b[k] * 10000) / 10000);
@@ -26,22 +27,23 @@ export const unpackBody = (arr, into = {}) => { PRED_KEYS.forEach((k, i) => { in
 
 const tmp = { x: 0, z: 0 };
 
-// Advances one tick. Returns a bitfield: 1 fired, 2 footstep, 4 reload started, 8 dry click, 16 swapped.
+// Advances one tick. Returns a bitfield: 1 fired, 2 footstep, 4 reload started, 8 dry click, 16 swapped, 32 threw the sabbal,
+// 64 put down the grout.
 export function stepBody(b, cmd, maze, frozen = false) {
   let ev = 0;
   b.y = cmd.y;
   b.p = cmd.p;
   const bits = cmd.b | 0;
-  const sneak = (bits & B_SNEAK) !== 0;
+  const slow = (bits & B_SLOW) !== 0;
 
   // --- move
   let mx = frozen ? 0 : cmd.mx, mz = frozen ? 0 : cmd.mz;
   const l = Math.hypot(mx, mz);
   if (l > 1) { mx /= l; mz /= l; }
-  const run = (bits & B_RUN) !== 0 && !sneak && l > 0.01 && !b.wd && b.sta > 0;
+  const run = (bits & B_RUN) !== 0 && !slow && l > 0.01 && !b.wd && b.sta > 0;
   if (run) { b.sta = Math.max(0, b.sta - TICK / RUN_FOR); if (b.sta <= 0) b.wd = 1; }
   else { b.sta = Math.min(1, b.sta + TICK / REST_FOR); if (b.sta >= 1) b.wd = 0; }
-  const speed = sneak ? SNEAK : run ? RUN : WALK;
+  const speed = slow ? SLOW : run ? RUN : WALK;
   const s = Math.sin(b.y), c = Math.cos(b.y);
   const tx = (mx * c - mz * s) * speed, tz = (-mx * s - mz * c) * speed; // mz = +1 is forward
   const acc = (l > 0.01 ? 34 : 44) * TICK;
@@ -51,18 +53,21 @@ export function stepBody(b, cmd, maze, frozen = false) {
   collide(maze, b.x + b.vx * TICK, b.z + b.vz * TICK, PLAYER_R, tmp);
   b.x = tmp.x; b.z = tmp.z;
   const moved = Math.hypot(b.x - ox, b.z - oz);
-  if (moved / TICK < 0.25) b.st = Math.max(0, b.st - TICK); // standing still, or pushing into a wall
+  b.sp = moved / TICK;
+  if (paceOf(b.sp) < 2) b.st = Math.max(0, b.st - TICK);   // standing still, going slowly, or pushing into a wall
   else {
     b.st += moved;
-    if (b.st >= (sneak ? 0.9 : run ? 1.6 : 1.3)) { b.st = 0; ev |= 2; }
+    if (b.st >= (run ? 1.6 : 1.3)) { b.st = 0; ev |= 2; }
   }
-  b.sp = moved / TICK;
 
   // --- weapon
   const trig = !frozen && (bits & B_FIRE) !== 0;
   const swap = (bits & B_SWAP) !== 0;
   if (swap && !b.sw && b.has) { b.w = 1 - b.w; b.rl = 0; b.cd = 0.32; b.bf = 0; b.sh = 0; ev |= 16; }
   b.sw = swap ? 1 : 0;
+  const toss = !frozen && (bits & B_THROW) !== 0;
+  if (toss && !b.tw && b.sb) { ev |= b.sb === K_GROUT ? 64 : 32; b.sb = 0; }
+  b.tw = toss ? 1 : 0;
 
   const g = GUNS[b.w], mag = b.w ? 'm1' : 'm0', spare = b.w ? 'r1' : 'r0';
   if (trig && !b.tr && b[mag] === 0 && b[spare] === 0) ev |= 8;
@@ -106,7 +111,7 @@ export function stepGhost(b, cmd, maze) {
   const s = Math.sin(b.y), c = Math.cos(b.y), k = 1 - Math.exp(-7 * TICK);
   b.vx += ((mx * c - mz * s) * GHOST.speed - b.vx) * k;
   b.vz += ((-mx * s - mz * c) * GHOST.speed - b.vz) * k;
-  const lim = (v) => Math.min(SIZE - 0.5, Math.max(0.5, v));
+  const lim = (v) => Math.min(maze.size - 0.5, Math.max(0.5, v));
   tmp.x = lim(b.x + b.vx * TICK); tmp.z = lim(b.z + b.vz * TICK);
   if (!GHOST.throughWalls) collide(maze, tmp.x, tmp.z, PLAYER_R, tmp);
   b.sp = Math.hypot(tmp.x - b.x, tmp.z - b.z) / TICK;

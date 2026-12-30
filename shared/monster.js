@@ -1,12 +1,12 @@
-// The crawler. Blind: everything it knows comes from noise. Stand still and it has nothing.
-import { TICK, MON, N } from './constants.js';
-import { collide, clear, cellOf, centerOf, distField, findPath } from './maze.js';
+// The crawler. Blind: everything it knows comes from noise. Stand still, or walk slowly, and it has nothing.
+import { TICK, MON, SABBAL } from './constants.js';
+import { collide, clear, distField, findPath } from './maze.js';
 import { paceOf } from './player.js';
 
 const tmp = { x: 0, z: 0 };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-// Finding a way through the maze, shared by the crawler and Hod.
+// Finding a way through the maze and being thrown back by a sabbal, shared by everything that hunts.
 export class Mover {
   constructor(match) {
     this.m = match;
@@ -17,22 +17,36 @@ export class Mover {
     this.path = null; this.pathT = 0;
     this.side = 1;
     this.slow = 0;
+    this.push = 0; this.px = 0; this.pz = 0;       // time left reeling from a sabbal, and which way it was thrown
     this.trail = [];
   }
 
+  to(o) { return Math.hypot(o.x - this.x, o.z - this.z); }
+
   hit(dmg) { this.slow = Math.min(0.5, this.slow + dmg * 0.006); }   // bullets slow it, nothing kills it
+
+  // Hit by a sabbal flying along (dx, dz): slides back, fading, and then needs a moment before it can do anything.
+  shove(dx, dz) { this.push = SABBAL.stun; this.px = dx; this.pz = dz; this.path = null; this.reel(); }
+  reel() { this.state = 'reel'; }
+  shoved() {                                       // one tick of that. False once it is over
+    if (this.push <= 0) return false;
+    const v = SABBAL.push * Math.max(0, 1 - (SABBAL.stun - this.push) / SABBAL.pushFor);
+    if (v) { collide(this.m.maze, this.x + this.px * v * TICK, this.z + this.pz * v * TICK, 0.45, tmp); this.x = tmp.x; this.z = tmp.z; }
+    this.push -= TICK;
+    return true;
+  }
 
   // Come out of the dark about `want` tiles from `prey`, never on top of anyone.
   appear(prey, want) {
-    const { m } = this, field = (p) => distField(m.maze, cellOf(p.body.x, p.body.z));
+    const { m } = this, field = (p) => distField(m.maze, m.maze.cellOf(p.body.x, p.body.z));
     const from = prey.map(field), all = m.living().map(field);
-    let best = 0, bestScore = -Infinity;
-    for (let c = 0; c < N * N; c++) {
+    let best = m.maze.floor[0], bestScore = -Infinity;
+    for (const c of m.maze.floor) {
       const d = from.length ? Math.min(...from.map((f) => f[c])) : want;
       const score = -Math.abs(d - want) + m.rand() * 2 - (all.some((f) => f[c] < 5) ? 20 : 0);
       if (score > bestScore) { bestScore = score; best = c; }
     }
-    const p = centerOf(best);
+    const p = m.maze.centerOf(best);
     this.x = p.x; this.z = p.z; this.yaw = m.rand() * 6.28;
     this.awake = true;
   }
@@ -46,11 +60,11 @@ export class Mover {
 
   // Move one tick towards a point. False when it cannot get there.
   go(gx, gz, speed, turn, avoid) {
-    const { m } = this;
+    const { m } = this, { cellOf, centerOf } = m.maze;
     let tx = gx, tz = gz;
     if (!clear(m.maze, this.x, this.z, gx, gz, 0.45)) {
       if (!this.path || m.t > this.pathT) {
-        this.path = findPath(m.maze.walls, cellOf(this.x, this.z), cellOf(gx, gz));
+        this.path = findPath(m.maze, cellOf(this.x, this.z), cellOf(gx, gz));
         this.pathT = m.t + 0.35;
       }
       if (!this.path) return false;
@@ -89,7 +103,20 @@ export class Monster extends Mover {
     this.prey = -1;         // who it last heard
     this.heardAt = -99;
     this.growlT = 0;
+    this.heads = 0;         // hits on the head since it last reeled
   }
+
+  // Three on the head and it reels, whatever it was doing. Shots while it reels do not add up.
+  hit(dmg, head) {
+    super.hit(dmg);
+    if (!head || this.state === 'stagger' || ++this.heads < MON.heads) return;
+    this.heads = 0;
+    this.state = 'stagger';
+    this.timer = MON.stagger;
+    this.m.emit({ e: 'stagger', x: this.x, z: this.z }, { x: this.x, z: this.z, r: 20 });
+  }
+
+  reel() { this.state = 'stagger'; this.timer = 0; }
 
   wake(why) {
     if (this.awake) return;
@@ -97,6 +124,13 @@ export class Monster extends Mover {
     this.state = 'rise';
     this.timer = 2.2;
     this.m.emit({ e: 'monster', x: this.x, z: this.z, why });
+  }
+
+  // The siren. Wherever it is and whatever it is doing, it goes there next.
+  lure(x, z) {
+    this.wake('siren');
+    this.lured = { x, z };
+    if (this.state === 'wander' || this.state === 'listen') this.wanderOff();
   }
 
   // A single loud noise: gunfire, mostly.
@@ -108,7 +142,7 @@ export class Monster extends Mover {
     this.goal = { x, z };
     this.prey = -1;
     this.heardAt = this.m.t;
-    if (this.state !== 'rise' && this.state !== 'recover') this.enterHunt();
+    if (this.state !== 'rise' && this.state !== 'recover' && this.state !== 'stagger') this.enterHunt();
   }
 
   enterHunt() {
@@ -122,8 +156,8 @@ export class Monster extends Mover {
 
   listenFor() {
     let best = null, bestLoud = 0;
-    for (const p of this.m.living()) {
-      const r = [0, MON.hearSneak, MON.hearWalk, MON.hearRun][paceOf(p.body.sp || 0)];
+    for (const p of this.m.prey()) {
+      const r = [0, 0, MON.hearWalk, MON.hearRun][paceOf(p.body.sp || 0)];
       if (!r) continue;
       const d = Math.hypot(p.body.x - this.x, p.body.z - this.z);
       if (d > r) continue;
@@ -144,6 +178,7 @@ export class Monster extends Mover {
     this.speed = 0;
     this.timer -= TICK;
     this.slow = Math.max(0, this.slow - TICK);
+    if (this.shoved()) return;
 
     if (this.state === 'rise' || this.state === 'feed') {
       if (this.timer <= 0) this.wanderOff();
@@ -155,7 +190,7 @@ export class Monster extends Mover {
       if (this.timer <= 0) this.strike();
       return;
     }
-    if (this.state === 'recover') {
+    if (this.state === 'recover' || this.state === 'stagger') {
       if (this.timer <= 0) { if (this.listenFor()) this.enterHunt(); else this.listen(); }
       return;
     }
@@ -190,15 +225,16 @@ export class Monster extends Mover {
   }
 
   wanderOff() {
-    const { m } = this;
+    const { m } = this, { cellOf, centerOf } = m.maze;
+    if (this.lured) { this.goal = this.lured; this.lured = null; this.prey = -1; this.heardAt = m.t; this.enterHunt(); return; }
     const here = cellOf(this.x, this.z);
     const mine = distField(m.maze, here);
-    const alive = m.living();
+    const alive = m.prey();
     // Drift towards the living, but never straight at them.
     const near = alive.length ? alive[Math.floor(m.rand() * alive.length)] : null;
     const pf = near ? distField(m.maze, cellOf(near.body.x, near.body.z)) : mine;
     let best = here, bestScore = -Infinity;
-    for (let c = 0; c < N * N; c++) {
+    for (const c of m.maze.floor) {
       if (mine[c] < 3 || mine[c] > 8) continue;
       const score = -Math.abs(pf[c] - 3) + m.rand() * 5;
       if (score > bestScore) { bestScore = score; best = c; }
@@ -214,9 +250,9 @@ export class Monster extends Mover {
   strike() {
     const { m } = this;
     let victim = null, bd = MON.hitReach;
-    for (const p of m.living()) {
+    for (const p of m.prey()) {
       const d = Math.hypot(p.body.x - this.x, p.body.z - this.z);
-      const quiet = m.t - p.noisyAt > 0.22;       // froze in time: the hammer finds concrete
+      const quiet = m.t - p.noisyAt > 0.22;       // went quiet in time: the hammer finds concrete
       if (d < bd && !quiet && clear(m.maze, this.x, this.z, p.body.x, p.body.z)) { bd = d; victim = p; }
     }
     m.emit({ e: 'swing', x: this.x, z: this.z, hit: victim ? 1 : 0 }, { x: this.x, z: this.z, r: 15 });

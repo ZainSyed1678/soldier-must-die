@@ -1,5 +1,5 @@
 // In-round overlay: clock, health, ammo, messages and direction cues.
-import { ROUND_TIME, COLORS, GUNS, REVEAL_TIME, HP } from '/shared/constants.js';
+import { COLORS, GUNS, REVEAL_TIME, HP, K_GROUT } from '/shared/constants.js';
 import { paceOf } from '/shared/player.js';
 
 const $ = (s) => document.querySelector(s);
@@ -13,17 +13,18 @@ export class Hud {
   }
   show(on) { this.root.hidden = !on; }
 
-  start(players, me) {
-    this.players = players; this.me = me;
+  start(players, me, time) {                       // time: how long the round is, seconds
+    this.players = players; this.me = me; this.time = time;
     $('#alive').replaceChildren(...players.map((p) => { const i = document.createElement('i'); i.style.color = i.style.background = COLORS[p.id]; i.title = p.name; return i; }));
     $('#feed').replaceChildren(); $('#arcs').replaceChildren(); this.arcs = [];
     this.bells.forEach((b) => b.classList.remove('rung'));
-    this.root.classList.remove('watching', 'haunting'); $('#spec').hidden = $('#haunt').hidden = true; $('#cross').classList.remove('on'); $('#exposed').hidden = true;
+    this.root.classList.remove('watching', 'haunting'); $('#spec').hidden = $('#haunt').hidden = true; $('#cross').classList.remove('on'); $('#exposed').hidden = $('#carry').hidden = $('#safe').hidden = true;
     this.say('', '', 0.01);
   }
 
   say(title, sub, sec = 4.5) { const e = $('#say'); if (title) { text(e.children[0], title); text(e.children[1], sub || ''); } e.classList.toggle('on', !!title); this.sayT = sec; }
   dead(id) { $('#alive').children[id]?.classList.add('dead'); }
+  last(id) { $('#alive').children[id]?.classList.add('last'); }          // has died once, and will not get up a second time
   rung(n) { this.bells[n]?.classList.add('rung'); }
 
   feed(parts) {                                    // strings, or [name, playerId]
@@ -46,10 +47,16 @@ export class Hud {
     this.arcs.push({ kind, s, x, z, t: sec, max: sec });
   }
 
-  update(dt, g) {                                  // g: { t, body, hp, x, z, yaw, watching, reveal, spread }
-    const left = ROUND_TIME - Math.max(0, g.t), c = $('#clock');
-    text(c, g.t < 0 ? String(Math.ceil(-g.t)) : mmss(left)); c.classList.toggle('late', left <= 45);
-    $('#fill').style.transform = `scaleX(${Math.max(0, left / ROUND_TIME)})`;
+  gate([n, need, state, secs]) {                   // see World.setGate
+    const G = $('#gate');
+    text(G, state === 3 ? 'The gate is open' : state === 2 ? `Gate opens in ${Math.ceil(secs)}` : `Grout ${n} of ${need}`);
+    G.className = ['', 'known', 'siren', 'open'][state];
+  }
+
+  update(dt, g) {                                  // g: { t, body, hp, lives, safe, x, z, yaw, watching, reveal, spread }
+    const left = this.time - Math.max(0, g.t), c = $('#clock');
+    text(c, g.t < 0 ? String(Math.ceil(-g.t)) : mmss(left)); c.classList.toggle('late', left <= this.time / 4);
+    $('#fill').style.transform = `scaleX(${Math.max(0, left / this.time)})`;
     if (this.sayT > 0 && (this.sayT -= dt) <= 0) $('#say').classList.remove('on');
     if (this.markT > 0) { this.markT -= dt; if (this.markT <= 0) $('#mark').style.opacity = 0; }
     for (const a of this.arcs) {
@@ -65,18 +72,23 @@ export class Hud {
     const b = g.body, hp = Math.max(0, Math.round(g.hp)), H = $('#hp');
     text(H.children[2], String(hp)); H.querySelector('i').style.transform = `scaleX(${hp / HP})`; H.classList.toggle('low', hp <= 35);
     const S = $('#stam'); S.querySelector('i').style.transform = `scaleX(${b.sta})`; S.classList.toggle('spent', b.wd > 0); text(S.children[0], b.wd > 0 ? 'Winded' : 'Stamina');
-    const n = paceOf(b.sp || 0), L = $('#loud');
-    if (L.dataset.n !== String(n)) { L.dataset.n = n; text(L.querySelector('em'), ['Silent', 'Quiet', 'Heard nearby', 'Loud'][n]); }
+    const n = paceOf(b.sp || 0) > 1 ? paceOf(b.sp) : 0, L = $('#loud');
+    if (L.dataset.n !== String(n)) { L.dataset.n = n; text(L.querySelector('em'), ['Silent', '', 'Heard nearby', 'Loud'][n]); }
     const mag = b.w ? b.m1 : b.m0, A = $('#ammo');
     text($('#gun'), b.rl > 0 ? 'Reloading' : GUNS[b.w].id); text($('#mag'), String(mag)); text($('#res'), b.inf ? '∞' : String(b.w ? b.r1 : b.r0)); A.classList.toggle('dry', mag <= (b.w ? 6 : 2));
+    const C = $('#carry'); C.hidden = !b.sb; text(C.lastElementChild, b.sb === K_GROUT ? 'Put the grout down' : 'Throw sabbal');
+    text($('#lives em'), g.lives > 1 ? 'Spare life' : 'Last life'); $('#lives').classList.toggle('spare', g.lives > 1);
+    const s = $('#safe'); s.hidden = !g.safe; if (g.safe) text(s, g.safe.leaving > 0 ? `Safe with Varman. He leaves in ${Math.ceil(g.safe.leaving)}` : 'Safe with Varman');
     $('#cross').style.setProperty('--g', `${(4 + g.spread * 260).toFixed(1)}px`);
     const E = $('#exposed'); E.hidden = !(g.reveal > 0); if (g.reveal > 0) E.lastElementChild.style.transform = `scaleX(${g.reveal / REVEAL_TIME})`;
   }
 
   // Ghost: g is [until awake, until next point-out, until next footsteps], or null. `aimed` is who is in the sights.
-  haunt(g, aimed) {
+  // `choice`: this round lets the dead just watch instead.
+  haunt(g, aimed, choice) {
     const H = $('#haunt'); H.hidden = !g; this.root.classList.toggle('haunting', !!g);
     if (!g) return;
+    H.querySelector('[data-a=watch]').hidden = !choice;
     const [wait, mark, steps] = g;
     text(H.children[0], wait > 0 ? `You are a ghost. Drift for ${Math.ceil(wait)}` : 'You are a ghost');
     for (const [k, t] of [['mark', Math.max(wait, mark)], ['steps', Math.max(wait, steps)]]) { const d = H.querySelector(`[data-a=${k}]`); d.classList.toggle('ready', t <= 0); text(d.children[2], t > 0 ? String(Math.ceil(t)) : k === 'mark' ? aimed || 'Nobody in sight' : 'Ready'); }

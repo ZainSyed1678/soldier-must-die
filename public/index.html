@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Soldier Must Die</title>
-<meta name="description" content="Five soldiers, one dark maze, one way out. Play online or against bots.">
+<meta name="description" content="One dark maze, one locked gate, and something in there with you. Play online or against bots.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23080a0d'/%3E%3Cpath d='M5 27V5h22v22H15v-6h6V11H11v16' fill='none' stroke='%23b3261e' stroke-width='3.4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
-<script type="importmap">{ "imports": { "three": "/three/three.module.js" } }</script>
+<script type="importmap">{ "imports": { "three": "/three/three.module.js", "three/addons/": "/three/addons/" } }</script>
 </head>
 <body>
 <canvas id="c" aria-label="Game view"></canvas>
@@ -17,7 +17,9 @@
     <div id="clock">3:00</div>
     <div id="track" aria-hidden="true"><i id="fill"></i><b style="left:25%"></b><b style="left:50%"></b><b style="left:75%"></b></div>
     <div id="alive"></div>
+    <div id="gate"></div>
   </div>
+  <canvas id="map" aria-hidden="true"></canvas>
   <div id="cross" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
   <div id="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
   <div id="arcs" aria-hidden="true"></div>
@@ -25,15 +27,18 @@
   <div id="say" role="status"><strong></strong><span></span></div>
   <div id="feed"></div>
   <div id="body">
+    <div id="safe" hidden>Safe with Varman</div>
     <div id="hp"><em>Health</em><span><i></i></span><b>100</b></div>
     <div id="stam"><em>Stamina</em><span><i></i></span></div>
+    <div id="lives"><i></i><em>Spare life</em></div>
     <div id="loud"><span id="bars"><i></i><i></i><i></i></span><em>Silent</em></div>
   </div>
-  <div id="ammo"><span id="gun">M1911</span><b id="mag">7</b><i id="res"></i></div>
+  <div id="ammo"><span id="carry" hidden><kbd id="carry-key">F</kbd> <span>Throw sabbal</span></span><span id="gun">M1911</span><b id="mag">7</b><i id="res"></i></div>
   <div id="haunt" hidden>
     <strong>You are a ghost</strong>
     <div data-a="mark"><kbd>Click</kbd><span>Point someone out to Hod</span><em></em></div>
-    <div data-a="steps"><kbd>E</kbd><span>Fake footsteps</span><em></em></div>
+    <div data-a="steps"><kbd id="haunt-steps-key">E</kbd><span>Fake footsteps</span><em></em></div>
+    <div data-a="watch" class="ready" hidden><kbd id="haunt-watch-key">F</kbd><span>Stop haunting and watch the others</span></div>
   </div>
   <div id="spec" hidden><strong></strong><span></span></div>
 </div>
@@ -44,19 +49,34 @@
   <section id="s-menu" class="screen" hidden>
     <h1 class="sr">Soldier Must Die</h1>
     <nav class="menu">
+      <div class="row"><span id="l-mmaze">Maze</span><div class="seg" id="menu-maze" role="radiogroup" aria-labelledby="l-mmaze" data-opts="0:Normal,1:Bigger"></div></div>
       <button data-go="solo" class="big">Play against bots</button>
       <button data-go="online" class="big">Play with friends</button>
+      <button id="film-go">Watch the story</button>
+      <button id="ending-go" hidden>Watch the ending</button>
       <button data-go="how">How to play</button>
       <button data-go="set">Settings</button>
     </nav>
   </section>
 
+  <section id="s-film" class="screen" hidden>
+    <div class="bar top"><div class="acts" id="film-tools"><button id="film-pause">Pause</button><button id="film-skip">Skip</button></div></div>
+    <nav class="menu" id="film-end" hidden>
+      <button id="film-enter" class="big">Enter the maze</button>
+      <button id="film-again">Watch again</button>
+      <button id="film-menu">Main menu</button>
+    </nav>
+    <div class="bar low"><p id="film-line" role="status"></p></div>
+  </section>
+
   <section id="s-solo" class="screen" hidden>
     <div class="sheet">
       <h2>Against bots</h2>
-      <div class="row"><span id="l-bots">Opponents</span><div class="seg" id="solo-bots" role="radiogroup" aria-labelledby="l-bots" data-opts="1,2,3,4"></div></div>
+      <div class="row"><span id="l-maze">Maze</span><div class="seg" id="solo-maze" role="radiogroup" aria-labelledby="l-maze" data-opts="0:Normal,1:Bigger"></div></div>
+      <p class="hint" id="solo-maze-hint" hidden>Two and a half times the size and eight minutes, with up to ten soldiers against bots. Abhisheks wander it, and there are sabbals to throw at them.</p>
+      <div class="row"><span id="l-bots">Opponents</span><div class="seg" id="solo-bots" role="radiogroup" aria-labelledby="l-bots" data-opts="1,2,3,4,5,6,7,8,9"></div></div>
       <div class="row"><span id="l-level">Skill</span><div class="seg" id="solo-level" role="radiogroup" aria-labelledby="l-level" data-opts="easy:Easy,normal:Normal,hard:Hard"></div></div>
-      <div class="row"><span id="l-rule">Who wins by leaving</span><div class="seg" id="solo-rule" role="radiogroup" aria-labelledby="l-rule" data-opts="1:First one out,0:Everyone who gets out"></div></div>
+      <div class="row"><span id="l-rule">Who wins by leaving</span><div class="seg" id="solo-rule" role="radiogroup" aria-labelledby="l-rule" data-opts="0:Everyone who gets out,1:First one out"></div></div>
       <div class="row"><span id="l-ammo">Ammo</span><div class="seg" id="solo-ammo" role="radiogroup" aria-labelledby="l-ammo" data-opts="0:Two magazines,1:Unlimited"></div></div>
       <div class="acts"><button id="solo-go" class="main">Enter the maze</button><button data-go="menu">Back</button></div>
     </div>
@@ -79,9 +99,10 @@
       <p class="hint" id="room-hint">Send friends the link, or give them the code.</p>
       <div class="acts tight"><button id="copy">Copy link</button></div>
       <ol id="people"></ol>
-      <div class="row"><span id="l-rbots">Bots</span><div class="seg" id="room-bots" role="radiogroup" aria-labelledby="l-rbots" data-opts="0,1,2,3,4"></div></div>
+      <div class="row"><span id="l-rmaze">Maze</span><div class="seg" id="room-maze" role="radiogroup" aria-labelledby="l-rmaze" data-opts="0:Normal,1:Bigger"></div></div>
+      <div class="row"><span id="l-rbots">Bots</span><div class="seg many" id="room-bots" role="radiogroup" aria-labelledby="l-rbots" data-opts="0,1,2,3,4,5,6,7"></div></div>
       <div class="row"><span id="l-rlevel">Bot skill</span><div class="seg" id="room-level" role="radiogroup" aria-labelledby="l-rlevel" data-opts="easy:Easy,normal:Normal,hard:Hard"></div></div>
-      <div class="row"><span id="l-rrule">Who wins by leaving</span><div class="seg" id="room-rule" role="radiogroup" aria-labelledby="l-rrule" data-opts="1:First one out,0:Everyone who gets out"></div></div>
+      <div class="row"><span id="l-rrule">Who wins by leaving</span><div class="seg" id="room-rule" role="radiogroup" aria-labelledby="l-rrule" data-opts="0:Everyone who gets out,1:First one out"></div></div>
       <div class="row"><span id="l-rammo">Ammo</span><div class="seg" id="room-ammo" role="radiogroup" aria-labelledby="l-rammo" data-opts="0:Two magazines,1:Unlimited"></div></div>
       <p id="room-err" class="err" role="alert"></p>
       <div class="acts"><button id="room-go" class="main">Start the round</button><button id="room-leave">Leave room</button></div>
@@ -91,19 +112,35 @@
   <section id="s-how" class="screen" hidden>
     <div class="sheet wide">
       <h2>How to play</h2>
-      <p>You have three minutes. Get out of the maze, or be the last soldier alive.</p>
+      <p>The gate is locked. Find enough grout to open it, bring it there and get out before the time is up. You have three minutes, or eight in the bigger maze. Everyone who gets out wins.</p>
       <ul class="how">
+        <li><b>Look for grout in the dead ends.</b> You can carry one sack at a time, and there are more than you need. Everyone’s sacks count together. In the normal maze two or three open the gate.</li>
+        <li><b>Take it to the gate.</b> The first sack marks the gate on everyone’s map. The last one starts a siren that brings the monsters, and ten seconds later the gate opens for good.</li>
+        <li><b>Choose who you trust.</b> You can shoot each other, but it wins you nothing, and you need the others to find grout. Bots never shoot first, and never forgive.</li>
+        <li><b>You have one spare life.</b> The first time you die, you get up again after five seconds, somewhere else, with one magazine.</li>
+        <li><b>Find Varman.</b> He dances in one of the dead ends, and you hear his song from three alleys away. He gives you a magazine and heals you slowly, and nothing can hunt you while you are with him. Whoever finds him puts him on everyone’s map. 45 seconds after his third visitor he moves on or leaves for good.</li>
         <li><b>Listen.</b> You can see four tiles ahead and no further, but footsteps carry. Headphones help a lot. Not every footstep has someone in it.</li>
-        <li><b>Follow the bell.</b> It rings every 45 seconds from somewhere near the exit. The third ring is exactly at the exit.</li>
+        <li><b>Follow the bell.</b> It rings every 45 seconds from somewhere near the gate, closer each time, until the gate is on your map.</li>
+        <li><b>Use your map.</b> The one in the corner shows where you have walked, with a red dot on every way you passed and did not take. The gate, Varman and grout appear on everyone’s map as soon as someone finds them.</li>
         <li><b>Find the rifle.</b> There is only one, lying somewhere with its flashlight on. The light shows you twice as far, and shows you to everyone else. Taking it reveals you through the walls for 1.5 seconds.</li>
-        <li><b>Count your shots.</b> One magazine loaded, one spare, no more in the maze.</li>
-        <li><b>When the crawler comes, stop moving.</b> It is blind and cannot be killed. It hears walking, running and gunfire. Stand still and it loses you.</li>
-        <li><b>The dead are not finished.</b> Get killed and you roam as a ghost. After 10 seconds you can fake footsteps, and point the living out to Hod.</li>
-        <li><b>When Hod comes, run.</b> It is faster than you, and faster still when it has just been called. Two hits, and it eats you: no ghost.</li>
+        <li><b>Count your shots.</b> You start with one magazine loaded and one spare. A body holds four bullets for whoever walks over it first.</li>
+        <li><b>When the crawler comes, go quiet.</b> It wakes at half time. It is blind and cannot be killed. It hears walking, running and gunfire. Stand still or walk slowly and it loses you. Three hits on the head make it reel for a moment: run.</li>
+        <li><b>Keep clear of Jobbed.</b> Two sheets of paper sweep the corridors, a little faster than you walk. They are not after you, but two touches kill.</li>
+        <li><b>Step into the mirrors.</b> Some dead ends have one. It lets you out somewhere else in the maze, and never takes you twice.</li>
+        <li><b>The dead are not finished.</b> Lose your last life and you roam as a ghost. After 10 seconds you can fake footsteps, and once three eighths of the round are over you can point the living out to Hod.</li>
+        <li><b>When Hod comes, run.</b> It is faster than you, and faster still when it has just been called. Two hits kill, and on your last life it eats you: no ghost. Five bullets in the legs sit it down for two seconds.</li>
+      </ul>
+      <h3>In the bigger maze</h3>
+      <ul class="how">
+        <li><b>It is one of eleven mazes.</b> You never know which one, and its openings move every round. The rifle lies in the open yard in the middle, and the gate is in the outer wall.</li>
+        <li><b>There is more of everything.</b> Eight minutes, thirteen sacks of grout and a bell every two minutes. The gate needs one sack more than there are soldiers, up to six. Up to ten soldiers against bots, and eight online.</li>
+        <li><b>Shoot Abhishek, then keep moving.</b> Several of him wander the maze. Three to five bullets put him down, but he may get up again half a minute later. The first time, he drops six bullets. He is slower than you, and he hears gunfire.</li>
+        <li><b>Pick up a sabbal.</b> Throw this iron bar at any monster and it is knocked back two tiles and stunned. It stays where it lands, so you can pick it up again. You cannot carry it and grout together.</li>
+        <li><b>Haunt or watch.</b> Once you are a ghost, press <span id="how-watch">F</span> to stop haunting and follow the soldiers still alive.</li>
       </ul>
       <dl class="keys">
-        <div><dt>W A S D</dt><dd>Walk</dd></div><div><dt>Shift</dt><dd>Run, for 4.5 seconds</dd></div><div><dt>C</dt><dd>Creep quietly</dd></div><div><dt>Mouse</dt><dd>Look and shoot</dd></div>
-        <div><dt>R</dt><dd>Reload</dd></div><div><dt>Q</dt><dd>Switch weapon</dd></div><div><dt>E</dt><dd>Fake footsteps, as a ghost</dd></div><div><dt>Esc</dt><dd>Pause</dd></div>
+        <div><dt id="how-move">W A S D</dt><dd>Walk</dd></div><div><dt id="how-run">Shift</dt><dd>Run, for 4.5 seconds</dd></div><div><dt id="how-slow">C</dt><dd>Walk slowly, in silence</dd></div><div><dt>Mouse</dt><dd>Look and shoot</dd></div>
+        <div><dt id="how-reload">R</dt><dd>Reload</dd></div><div><dt id="how-swap">Q</dt><dd>Switch weapon</dd></div><div><dt id="how-use">F or right mouse</dt><dd>Throw a sabbal, or put grout down</dd></div><div><dt id="how-act">E</dt><dd>Fake footsteps, as a ghost</dd></div><div><dt>Esc</dt><dd>Pause</dd></div>
       </dl>
       <div class="acts"><button data-go="menu">Back</button></div>
     </div>
@@ -113,7 +150,10 @@
     <div class="sheet">
       <h2>Settings</h2>
       <label class="row"><span>Mouse speed</span><input type="range" id="set-sens" min="0.2" max="3" step="0.05"><output></output></label>
-      <label class="row"><span>Volume</span><input type="range" id="set-vol" min="0" max="1" step="0.01"><output></output></label>
+      <label class="row"><span>Master volume</span><input type="range" id="set-vol" min="0" max="1" step="0.01"><output></output></label>
+      <label class="row"><span>Atmosphere volume</span><input type="range" id="set-air" min="0" max="1" step="0.01"><output></output></label>
+      <label class="row"><span>Entity volume</span><input type="range" id="set-entity" min="0" max="1" step="0.01"><output></output></label>
+      <p class="hint">Entities are the crawler, Hod, Abhishek, Jobbed and Varman. Atmosphere is the wind and the hum of the maze.</p>
       <label class="row"><span>Brightness</span><input type="range" id="set-bright" min="0.5" max="2.2" step="0.05"><output></output></label>
       <label class="row"><span>Field of view</span><input type="range" id="set-fov" min="60" max="95" step="1"><output></output></label>
       <div class="row"><span id="l-q">Graphics</span><div class="seg" id="set-quality" role="radiogroup" aria-labelledby="l-q" data-opts="high:High,low:Faster"></div></div>
@@ -121,6 +161,10 @@
       <div class="row" id="row-full"><span id="l-full">Full screen</span><div class="seg" id="set-full" role="radiogroup" aria-labelledby="l-full" data-opts="0:Off,1:On"></div></div>
       <p class="hint">In Chrome and Edge, full screen also stops Ctrl+W from closing the game.</p>
       <p class="hint">The maze is meant to be dark. Turn brightness up only if you cannot see the walls beside you.</p>
+      <h3>Controls</h3>
+      <div class="binds" id="binds"></div>
+      <p class="hint" id="bind-hint">Click a key, then press the key you want. Esc cancels.</p>
+      <div class="acts"><button id="binds-reset">Reset controls</button></div>
       <div class="acts"><button id="set-back">Back</button></div>
     </div>
   </section>
@@ -141,9 +185,9 @@
     <div class="sheet result">
       <h2 id="end-title"></h2>
       <p id="end-sub"></p>
-      <table id="end-table"><thead class="sr"><tr><th>Soldier</th><th>What happened</th><th>Kills</th></tr></thead><tbody></tbody></table>
+      <table id="end-table"><thead class="sr"><tr><th>Soldier</th><th>What happened</th><th>Grout and kills</th></tr></thead><tbody></tbody></table>
       <p class="hint" id="end-key"></p>
-      <div class="acts"><button id="again" class="main">Play again</button><button id="end-menu">Main menu</button></div>
+      <div class="acts"><button id="again" class="main">Play again</button><button id="end-film" hidden>Watch the ending</button><button id="end-menu">Main menu</button></div>
     </div>
   </section>
 </main>

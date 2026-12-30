@@ -1,11 +1,15 @@
 // Everything drawn on the canvas: scene, first-person weapon, sparks, blood and the final grade.
 import * as THREE from 'three';
-import { SIZE, SEE, TORCH, TORCH_ANGLE } from '/shared/constants.js';
+import { MODES, SEE, TORCH, TORCH_ANGLE } from '/shared/constants.js';
+import { rayWalls } from '/shared/maze.js';
 import { World, warmTextures } from './world.js';
 import { makePistol, makeRifle, makeHands, setGunEnv } from './guns.js';
-import { SoldierModel, warmSoldier, bake } from './soldier.js';
+import { SoldierModel, warmSoldier, heldSabbal, bake } from './soldier.js';
 import { MonsterModel, warmMonster } from './monster.js';
 import { HodModel, warmHod } from './hod.js';
+import { JobbedModel } from './jobbed.js';
+import { AbhishekModel, warmAbhishek } from './abhishek.js';
+import { VarmanModel, warmVarman } from './varman.js';
 import { flashTexture, bloodTexture, holeTexture, softGlowTexture } from './textures.js';
 
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
@@ -99,21 +103,26 @@ export class View {
   *load() {
     yield 'Pouring concrete'; warmTextures(); this.flashTex = flashTexture();
     yield 'Oiling the guns'; setGunEnv(this.renderer); this.buildGun();
-    yield 'Dressing soldiers'; warmSoldier(); this.soldiers = [0, 1, 2, 3, 4].map((i) => new SoldierModel(i)); this.soldiers.forEach((s) => this.scene.add(s.root));
+    yield 'Dressing soldiers'; warmSoldier(); this.soldiers = Array.from({ length: MODES.big.players }, (_, i) => new SoldierModel(i)); this.soldiers.forEach((s) => this.scene.add(s.root));
     yield 'Breaking legs'; warmMonster(); this.monster = new MonsterModel(); this.scene.add(this.monster.group);
     yield 'Something else is in here'; warmHod(); this.hod = new HodModel(); this.scene.add(this.hod.group);
+    this.jobbed = [0, 1].map((i) => new JobbedModel(i)); this.scene.add(...this.jobbed.map((j) => j.group));
+    yield 'Waking the office'; warmAbhishek(); this.abhisheks = Array.from({ length: MODES.big.abhisheks }, (_, i) => new AbhishekModel(i)); this.scene.add(...this.abhisheks.map((a) => a.group));
+    yield 'Somebody is dancing'; warmVarman();
     this.buildFx(); this.buildStage();
+    this.varman = new VarmanModel(this.glow); this.scene.add(this.varman.group, this.varman.lamp, this.varman.lamp.target);
+    // Whoever stands behind a wall is not lit by what happens on the other side of it.
+    for (const g of [...this.soldiers.map((s) => s.root), this.monster.group, this.hod.group, ...this.jobbed.map((j) => j.group), ...this.abhisheks.map((a) => a.group), this.varman.group]) g.traverse((o) => { if (o.isMesh) o.receiveShadow = true; });
   }
 
-  // Jumpscares happen on a small stage of their own, drawn over the maze, so no wall can get in the way.
+  // The crawler's face in your own. It happens on a small stage of their own, drawn over the maze, so no wall can get in the way.
   buildStage() {
     this.stage = new THREE.Scene(); this.stageCam = new THREE.PerspectiveCamera(62, 1, 0.02, 12);
     const front = new THREE.PointLight(0xcfe2ff, 1.5, 5, 1.3); front.position.set(0.35, 1.7, -1.5);
     this.stage.add(new THREE.HemisphereLight(0x5a6c88, 0x1a0503, 0.35), front); this.stageLight = front;
-    this.faces = [new HodModel(), new MonsterModel()];
-    this.faces.forEach((f) => this.stage.add(f.group));
+    this.face = new MonsterModel(); this.stage.add(this.face.group);
   }
-  scare(i) { this.scareT = 0; this.scareFace = i; this.faces.forEach((f, k) => { f.group.visible = k === i; f.fresh = true; }); }
+  scare() { this.scareT = 0; this.face.group.visible = this.face.fresh = true; }
 
   buildGun() {
     this.vm = new THREE.Scene(); this.vmCam = new THREE.PerspectiveCamera(50, 1, 0.01, 5);
@@ -134,7 +143,7 @@ export class View {
       const root = new THREE.Group(); root.add(hold); root.visible = false; this.vm.add(root);
       return { root, hold, slide, mag, left: lh, home: lh.position.clone(), flash: fl, muzzle: u.muzzle, port: u.port };
     });
-    this.g = { w: 0, shown: 0, raise: 0, kick: 0, kickV: 0, rot: 0, rotV: 0, sx: 0, sy: 0, bob: 0, amt: 0, flashT: 0, slideT: 9, low: 0, hush: 0 };
+    this.g = { w: 0, shown: 0, raise: 0, kick: 0, kickV: 0, rot: 0, rotV: 0, sx: 0, sy: 0, bob: 0, amt: 0, flashT: 0, slideT: 9, hush: 0 };
   }
 
   buildFx() {
@@ -145,10 +154,14 @@ export class View {
     const t = this.torch = new THREE.SpotLight(0xfff0d2, 0, TORCH + 2, TORCH_ANGLE, 0.6, 0.75);
     t.castShadow = true; t.shadow.mapSize.set(1024, 1024); t.shadow.camera.near = 0.12; t.shadow.bias = -0.002; t.shadow.normalBias = 0.02; t.shadow.autoUpdate = false;
     this.beam = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0xfff0d2, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    this.eye = new THREE.PointLight(0xcfe8ff, 0, 6.5, 1.2);                       // what burns in Hod's mouth
-    this.scene.add(t, t.target, this.beam, this.eye);
-    this.wisps = [0, 1, 2, 3, 4].map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0x7fb4d6, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); s.visible = false; this.scene.add(s); return s; });
-    this.flashes = [0, 1].map(() => { const l = new THREE.PointLight(0xffa552, 0, 26, 0.6); l.life = 0; return l; });
+    this.scene.add(t, t.target, this.beam);
+    this.thrown = [];                              // sabbals in the air
+    this.wisps = this.soldiers.map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0x7fb4d6, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); s.visible = false; this.scene.add(s); return s; });
+    // Gunfire. Its light needs shadows, or it would shine straight through the walls into every corridor nearby. They are drawn once per shot.
+    this.flashes = [0, 1].map(() => {
+      const l = new THREE.PointLight(0xffa552, 0, 26, 0.6), s = l.shadow; l.life = 0; l.castShadow = true;
+      s.mapSize.set(512, 512); s.camera.near = 0.1; s.bias = -0.0001; s.normalBias = 0.03; s.autoUpdate = false; return l;
+    });
     this.scene.add(this.lamp, ...this.flashes);
     this.sparks = new Particles(260, 1000, THREE.AdditiveBlending); this.puffs = new Particles(220, 1000, THREE.NormalBlending);
     this.holes = new Decals(holeTexture(), 90, 0xffffff, 0.9); this.blood = new Decals(bloodTexture(), 40, 0x3a0504, 0.96);
@@ -166,8 +179,10 @@ export class View {
     this.scene.add(this.world.group); this.scene.fog = this.world.fog;
     this.holes.clear(); this.blood.clear(); this.pools = [];
     for (const s of this.soldiers) { s.root.visible = false; s.ghost.visible = false; s.reset(0, 0, 0); s.gun.visible = true; }
-    this.monster.group.visible = false; this.monster.fresh = true; this.hod.group.visible = false; this.eye.intensity = 0; this.scareT = 9; this.rumble = 0;
+    this.varman.hide(); this.monster.group.visible = false; this.monster.fresh = true; this.hod.group.visible = false; for (const j of this.jobbed) j.group.visible = false; for (const a of this.abhisheks) { a.group.visible = false; a.fresh = true; }
+    for (const s of this.thrown) this.scene.remove(s); this.thrown = []; this.scareT = 9; this.rumble = 0;
     this.setTorch(null); for (const s of this.wisps) s.visible = false;
+    for (const l of this.flashes) { l.life = 0; l.shadow.needsUpdate = true; }
     this.g.w = 0; this.g.raise = 0;
     for (const k of ['hurt', 'fear', 'reveal', 'dark', 'dead', 'day']) this.u[k].value = 0;
     this.shake = 0; this.settle = 2;
@@ -204,7 +219,7 @@ export class View {
   }
 
   // --- effects ----------------------------------------------------------------------------------
-  light(x, y, z, amp) { const l = this.flashes[0].life <= this.flashes[1].life ? this.flashes[0] : this.flashes[1]; l.position.set(x, y, z); l.life = 1; l.amp = amp; }
+  light(x, y, z, amp) { const l = this.flashes[0].life <= this.flashes[1].life ? this.flashes[0] : this.flashes[1]; l.position.set(x, y, z); l.life = 1; l.amp = amp; l.shadow.needsUpdate = true; }
   tracer(ax, ay, az, bx, by, bz) {
     const m = this.tracers.find((t) => t.life <= 0); if (!m) return;
     m.a = t1.set(ax, ay, az).clone(); m.d = new THREE.Vector3(bx - ax, by - ay, bz - az); m.len = m.d.length(); m.d.normalize(); m.life = 1; m.at = Math.min(0.6, m.len * 0.1); m.visible = true;
@@ -218,8 +233,13 @@ export class View {
     for (let i = 0; i < n; i++) this.puffs.add(x, y, z, dx * 1.6 + (R() - 0.5) * 2.4, R() * 1.9 - 0.3, dz * 1.6 + (R() - 0.5) * 2.4, 0.4 + R() * 0.5, 0.025 + R() * 0.05, 8, 0.09, 0.006, 0.004, 0.95);
     for (let i = 0; i < 3; i++) this.blood.add(x + dx * R() * 1.2 + (R() - 0.5) * 0.7, 0.002, z + dz * R() * 1.2 + (R() - 0.5) * 0.7, 0, 1, 0, 0.18 + R() * 0.4);
   }
+  scraps(x, y, z) { for (let i = 0; i < 9; i++) this.puffs.add(x, y, z, (R() - 0.5) * 2.2, R() * 1.6, (R() - 0.5) * 2.2, 0.6 + R() * 0.6, 0.03 + R() * 0.04, 2, 0.4, 0.4, 0.38, 0.9); }   // paper does not bleed
   bleedOut(x, z) { this.pools.push({ x, z, s: 0.2, slot: this.blood.add(x, 0.004 + this.pools.length * 0.001, z, 0, 1, 0, 0.2) }); }
   flare(x, y, z) { const s = this.flares.find((f) => f.life <= 0); if (!s) return; s.position.set(x, y, z); s.material.rotation = R() * 6.28; s.scale.setScalar(0.42 + R() * 0.22); s.life = 1; s.visible = true; }
+
+  // A sabbal leaves somebody's hand. It flies here by itself until the round says where it came down.
+  toss(i, x, y, z, v) { const s = heldSabbal(); s.i = i; s.v = new THREE.Vector3(...v); s.life = 3; s.position.set(x, y, z); s.rotation.set(0, Math.atan2(-v[0], -v[2]), 0, 'YXZ'); this.scene.add(s); this.thrown.push(s); }
+  landed(i) { this.thrown = this.thrown.filter((s) => { if (s.i === i) this.scene.remove(s); return s.i !== i; }); }
 
   fireGun(w) {
     const g = this.g, r = w ? 0.62 : 1;
@@ -234,11 +254,11 @@ export class View {
   // Where the barrel appears to be, in the world.
   muzzleWorld(w, out) { return out.set(w ? 0.12 : 0.09, w ? -0.1 : -0.085, w ? -0.95 : -0.62).applyMatrix4(this.camera.matrixWorld); }
 
-  updateGun(dt, s) {                               // s: { show, w, speed, reload (0..1), dmx, dmy, sneak, empty }
+  updateGun(dt, s) {                               // s: { show, w, speed, reload (0..1), dmx, dmy, empty }
     const g = this.g;
     if (s.w !== g.w) { g.raise = damp(g.raise, 0, 26, dt); if (g.raise < 0.06) g.w = s.w; } else g.raise = damp(g.raise, s.show ? 1 : 0, 11, dt);
     g.sx = damp(g.sx, THREE.MathUtils.clamp(-s.dmx * 0.00075, -0.045, 0.045), 10, dt); g.sy = damp(g.sy, THREE.MathUtils.clamp(s.dmy * 0.00075, -0.04, 0.04), 10, dt);
-    g.amt = damp(g.amt, Math.min(1, s.speed / 4.4), 9, dt); g.bob += dt * (s.speed > 0.3 ? 5 + s.speed * 1.0 : 1.4); g.low = damp(g.low, s.sneak ? 1 : 0, 8, dt); g.hush = damp(g.hush, s.hush ? 1 : 0, s.hush ? 3.2 : 14, dt);
+    g.amt = damp(g.amt, Math.min(1, s.speed / 4.4), 9, dt); g.bob += dt * (s.speed > 0.3 ? (s.speed < 2 ? 2.4 : 5) + s.speed : 1.4); g.hush = damp(g.hush, s.hush ? 1 : 0, s.hush ? 3.2 : 14, dt);
     g.kickV += (-g.kick * 260 - g.kickV * 24) * dt; g.kick += g.kickV * dt; g.rotV += (-g.rot * 230 - g.rotV * 20) * dt; g.rot += g.rotV * dt;
     g.flashT -= dt; g.slideT += dt;
     this.guns.forEach((k, i) => {
@@ -247,8 +267,8 @@ export class View {
       const rl = s.reload, dip = rl > 0 ? Math.sin(Math.min(1, rl * 1.12) * Math.PI) ** 0.6 : 0, down = 1 - g.raise;
       const bx = Math.sin(g.bob) * 0.011 * g.amt, by = -Math.abs(Math.cos(g.bob)) * 0.012 * g.amt + Math.sin(this.time * 1.7) * 0.0013;
       const base = i ? [0.118, -0.138, -0.35] : [0.078, -0.086, -0.4];
-      k.root.position.set(base[0] + bx + g.sx - dip * 0.03, base[1] + by + g.sy - down * 0.3 - dip * (i ? 0.045 : 0.035) - g.low * 0.012 - g.hush * (i ? 0.085 : 0.06), base[2] + g.kick * 0.055 + dip * 0.05);
-      k.root.rotation.set(g.rot * 0.05 + g.sy * 1.4 - down * 0.9 - g.hush * 0.2 + dip * (i ? 0.2 : 0.34), g.sx * 1.6 + 0.022 + dip * 0.3, g.sx * -1.8 - dip * (i ? 0.42 : 0.5) + bx * 1.5 + g.low * 0.05);
+      k.root.position.set(base[0] + bx + g.sx - dip * 0.03, base[1] + by + g.sy - down * 0.3 - dip * (i ? 0.045 : 0.035) - g.hush * (i ? 0.085 : 0.06), base[2] + g.kick * 0.055 + dip * 0.05);
+      k.root.rotation.set(g.rot * 0.05 + g.sy * 1.4 - down * 0.9 - g.hush * 0.2 + dip * (i ? 0.2 : 0.34), g.sx * 1.6 + 0.022 + dip * 0.3, g.sx * -1.8 - dip * (i ? 0.42 : 0.5) + bx * 1.5);
       const magOut = rl > 0.12 && rl < 0.72 ? Math.min(1, Math.min((rl - 0.12) / 0.14, (0.72 - rl) / 0.16)) : 0;
       k.mag.position.set(0, -magOut * 0.22, magOut * 0.03); k.mag.visible = magOut < 0.98;
       k.left.position.copy(k.home).add(t1.set(-0.02 * magOut, -magOut * 0.17, magOut * (i ? 0.17 : 0.03)));
@@ -275,6 +295,13 @@ export class View {
       if (s.position.y < 0.008) { s.position.y = 0.008; if (!s.hit && this.onShell) this.onShell(s.position); s.hit = true; s.v.y *= -0.35; s.v.x *= 0.5; s.v.z *= 0.5; s.spin *= 0.4; }
       s.visible = s.life > 0;
     }
+    for (const s of this.thrown) {
+      const l = s.v.length(), d = t1.copy(s.v).divideScalar(l || 1);
+      if (l && rayWalls(this.world.maze, s.position.x, s.position.y, s.position.z, d.x, d.y, d.z, l * dt + 0.3) < Infinity) { s.v.x = s.v.z = 0; s.v.y = Math.min(0, s.v.y); }
+      s.v.y -= 9.8 * dt; s.position.addScaledVector(s.v, dt); s.position.y = Math.max(0.03, s.position.y);
+      if (s.v.x || s.v.z) s.rotateX(-13 * dt);
+      if ((s.life -= dt) <= 0) this.landed(s.i);
+    }
     for (const p of this.pools) if (p.s < 1.75) { p.s += dt * 0.22; this.blood.add(p.x, 0.004, p.z, 0, 1, 0, p.s, p.slot); }
     this.sparks.update(dt); this.puffs.update(dt);
     this.shake = damp(this.shake, 0, 9, dt); this.rumble = Math.max(0, this.rumble - dt / 1.6);
@@ -284,13 +311,13 @@ export class View {
 
   updateScare(dt) {                                // out of the dark, in your face, gone: under a second
     if (this.scareT > 0.8) return;
-    const t = this.scareT += dt, hod = this.scareFace === 0, f = this.faces[this.scareFace], c = this.stageCam;
+    const t = this.scareT += dt, f = this.face, c = this.stageCam;
     if (t > 0.8) { f.group.visible = false; return; }
-    f.update(dt, 0, 0, 0, hod ? 'scare' : 'windup', 0);
-    const k = Math.min(1, t / 0.16), near = hod ? 0.5 : 0.36, d = near + (1 - k * k) * 2.4 - Math.max(0, t - 0.16) * 0.12, w = 0.028;
+    f.update(dt, 0, 0, 0, 'windup', 0);
+    const k = Math.min(1, t / 0.16), d = 0.36 + (1 - k * k) * 2.4 - Math.max(0, t - 0.16) * 0.12, w = 0.028;
     const head = t2.setFromMatrixPosition(f.b.head.matrixWorld);
-    c.position.set(head.x + (R() - 0.5) * w, head.y + (hod ? 0.12 : 0.1) + (R() - 0.5) * w, head.z - 0.1 - d);
-    c.lookAt(head.x, head.y + (hod ? 0.08 : 0.1), head.z); c.rotateZ((R() - 0.5) * 0.09); c.updateMatrixWorld();
+    c.position.set(head.x + (R() - 0.5) * w, head.y + 0.1 + (R() - 0.5) * w, head.z - 0.1 - d);
+    c.lookAt(head.x, head.y + 0.1, head.z); c.rotateZ((R() - 0.5) * 0.09); c.updateMatrixWorld();
     this.stageLight.position.copy(c.position).add(t1.set(0.25, 0.3, 0)); this.stageLight.intensity = t > 0.7 ? 0 : 1.5;
   }
 
@@ -312,8 +339,21 @@ export class View {
     if (showGun) { r.clearDepth(); r.render(this.vm, this.vmCam); }
     if (this.scareT <= 0.8) { r.clearDepth(); r.render(this.stage, this.stageCam); }
     r.setRenderTarget(null); r.render(this.postScene, this.postCam);
-    // Hold the frame rate by giving up pixels, never the other way round.
-    // Judged on whole windows of frames, so one hitch while a maze loads costs nothing.
+    this.pace(dt);
+  }
+
+  // The opening film has sets and a camera of its own. It shares this canvas and the final grade.
+  renderFilm(dt, scene, camera) {
+    this.resize();
+    const r = this.renderer;
+    r.setRenderTarget(this.rt); r.clear(); r.render(scene, camera); this.calls = r.info.render.calls;
+    r.setRenderTarget(null); r.render(this.postScene, this.postCam);
+    this.pace(dt);
+  }
+
+  // Hold the frame rate by giving up pixels, never the other way round.
+  // Judged on whole windows of frames, so one hitch while a maze loads costs nothing.
+  pace(dt) {
     if (dt <= 0 || this.lockScale || document.hidden) return;
     if (this.settle > 0) { this.settle -= dt; return; }
     this.frames++; this.span += dt; if (dt > 1 / 46) this.slow++;
@@ -325,9 +365,9 @@ export class View {
 
   // Straight down over the maze like the reference photo, leaving `left` pixels free for the results.
   aerial(left, bottom) {
-    const w = innerWidth, h = innerHeight, fov = 38, need = SIZE + 9, t = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+    const { size } = this.world.maze, w = innerWidth, h = innerHeight, fov = 38, need = size + 9, t = Math.tan(THREE.MathUtils.degToRad(fov / 2));
     const freeW = w - left, freeH = h - bottom, perPx = Math.max(need / freeW, need / freeH), H = (perPx * h) / 2 / t;
-    return { x: SIZE / 2 - (left / 2) * perPx, y: H, z: SIZE / 2 + (bottom / 2) * perPx + H * 0.1, pitch: -Math.PI / 2 + 0.1, fov };
+    return { x: size / 2 - (left / 2) * perPx, y: H, z: size / 2 + (bottom / 2) * perPx + H * 0.1, pitch: -Math.PI / 2 + 0.1, fov };
   }
 }
 const MAT = new THREE.Matrix4();

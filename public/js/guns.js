@@ -149,6 +149,49 @@ function handGeo(prims, min, max) {
 }
 const finger = (pts, r) => pts.slice(1).map((p, i) => cap(0, pts[i], p, r * (1 - i * 0.05), r * (0.95 - i * 0.05), i === pts.length - 2 ? SKIN : GLOVE, 0.004));
 
+// The sabbal: a long hammered steel bar with a blunt end and a flared chisel tip. It lies along z, tip towards -z.
+export function makeSabbal() {
+  const g = new THREE.Group(), steel = new THREE.MeshStandardMaterial({ color: 0x3a3d42, metalness: 0.75, roughness: 0.5, envMap: env, envMapIntensity: 1.2, flatShading: true });
+  const bar = new THREE.CylinderGeometry(0.0155, 0.0165, 0.82, 8, 26).rotateX(-Math.PI / 2), p = bar.attributes.position;
+  for (let i = 0; i < p.count; i++) { const k = 0.93 + noise(p.getX(i) * 170, p.getY(i) * 170, p.getZ(i) * 46) * 0.16; p.setX(i, p.getX(i) * k); p.setY(i, p.getY(i) * k); }
+  part(g, bar, steel); part(g, new THREE.SphereGeometry(0.0172, 8, 6), steel, 0, 0, 0.41);
+  const tip = new THREE.BoxGeometry(0.03, 0.03, 0.17, 1, 1, 6), q = tip.attributes.position;
+  for (let i = 0; i < q.count; i++) { const k = 0.5 - q.getZ(i) / 0.17; q.setX(i, q.getX(i) * (1 + k * k * 0.85)); q.setY(i, q.getY(i) * (1 - k * 0.86)); }     // wider and flatter towards the edge
+  part(g, tip, steel, 0, 0, -0.49);
+  return g;
+}
+
+// A sack of grout, until there is a picture to go by. It lies flat, its label up.
+export function makeGrout() {
+  const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 320; c.height = 256;
+  g.fillStyle = '#b3a88f'; g.fillRect(0, 0, 320, 256); g.fillStyle = '#2d4a63'; g.fillRect(0, 34, 320, 104); g.fillRect(0, 150, 320, 7);
+  g.fillStyle = '#e6dfcc'; g.textAlign = 'center'; g.font = '900 108px "Sofia Sans Extra Condensed", Impact, sans-serif'; g.fillText('GROUT', 160, 124);
+  for (let i = 0; i < 900; i++) { const v = noise(i * 7.1, i * 3.3, 2); g.fillStyle = `rgba(${40 + v * 60},${36 + v * 56},${28 + v * 50},${v * 0.28})`; g.fillRect(noise(i, 4, 9) * 320, noise(3, i, 5) * 210, 2 + v * 16, 1 + v * 9); }
+  g.fillStyle = '#a2967c'; g.fillRect(0, 214, 320, 42);                    // plain paper for the sides
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const geo = new THREE.BoxGeometry(0.46, 0.15, 0.3, 14, 4, 10), p = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i) / 0.23, y = p.getY(i) / 0.075, z = p.getZ(i) / 0.15, thin = 1 - 0.72 * Math.max(Math.abs(x) ** 5, Math.abs(z) ** 4), sag = noise(x * 2.2 + 5, z * 2.2, 1) * 0.02 - 0.008;
+    p.setXYZ(i, p.getX(i) * (1 - 0.05 * z * z), 0.075 + p.getY(i) * thin + (y > 0 ? sag * thin : 0), p.getZ(i) * (1 - 0.06 * x * x));
+  }
+  // Only the face on top carries the label. Faces come in the order +x, -x, +y, -y, +z, -z.
+  const sides = [5 * 11, 5 * 11, 15 * 11, 15 * 11, 15 * 5, 15 * 5];
+  for (let f = 0, i = 0; f < 6; f++) for (let k = 0; k < sides[f]; k++, i++) if (f === 2) uv.setY(i, 0.17 + uv.getY(i) * 0.83); else uv.setXY(i, uv.getX(i), 0.02 + uv.getY(i) * 0.12);
+  geo.computeVertexNormals(); geo.clearGroups();
+  return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 }));
+}
+
+// Loose rounds and a magazine: what is left on somebody who will not need them.
+export function makeBullets() {
+  const m = mats(), g = new THREE.Group(), brass = new THREE.MeshStandardMaterial({ color: 0xb98f3e, metalness: 0.85, roughness: 0.32, envMap: env, envMapIntensity: 1.3 }), lead = new THREE.MeshStandardMaterial({ color: 0x8a5a3a, metalness: 0.7, roughness: 0.4, envMap: env });
+  const clip = part(g, slab([[-0.014, -0.055], [0.014, -0.06], [0.02, 0.055], [-0.008, 0.06]], 0.013, 0.001), m.mag, 0, 0.012, 0); clip.rotation.set(0, 0.4, Math.PI / 2);
+  for (const [x, z, a] of [[0.075, 0.02, 0.3], [0.1, -0.03, 1.7], [0.05, -0.075, 2.6], [-0.09, 0.05, 0.9]]) {
+    const r = new THREE.Group(); r.position.set(x, 0.0075, z); r.rotation.y = a; g.add(r);
+    part(r, tube(0.0068, 0.026, 10), brass); part(r, new THREE.SphereGeometry(0.0062, 10, 8).scale(1, 1, 1.7), lead, 0, 0, -0.014);
+  }
+  return g;
+}
+
 export function makeHands() {
   handMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
   // Right hand around a grip at the origin. Works for both guns.
